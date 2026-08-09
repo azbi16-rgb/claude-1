@@ -21,7 +21,7 @@ Le G5 5590 s'est vendu en trois versions de GPU — il faut donc **mesurer avant
 de choisir** :
 
 | GPU d'origine | VRAM |
-|---|---|
+| --- | --- |
 | GTX 1650 | 4 Go |
 | GTX 1660 Ti | 6 Go |
 | RTX 2060 | 6 Go |
@@ -36,7 +36,7 @@ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 
 Ce qui doit tenir dans la VRAM, ce n'est pas seulement le modèle :
 
-```
+```text
 poids du modèle  +  cache KV (dépend du contexte)  +  ~0,5 Go pris par Windows
 ```
 
@@ -47,7 +47,7 @@ D'où le tableau suivant.
 ### Tableau de choix
 
 | VRAM détectée | Modèle | `OLLAMA_CONTEXT_LENGTH` | Vitesse attendue |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 8 Go et + | `qwen3:8b` | 8192 | ~30-40 tok/s |
 | 6 Go (RTX 2060, 1660 Ti) | `qwen3:8b` | **4096** | ~25-30 tok/s |
 | 4 Go (GTX 1650) | `qwen3:4b` | 8192 | ~35-45 tok/s |
@@ -192,7 +192,7 @@ elles fonctionnent quel que soit le shell retenu.
 Si vous préférez laisser Claude Code piloter l'installation plutôt que de lancer
 le script :
 
-```
+```text
 Installe une IA locale sur ce PC Windows. Matériel : Dell G5 5590, i7-9750H,
 16 Go de RAM, GPU NVIDIA (4 ou 6 Go de VRAM selon la version, à déterminer),
 Windows 64 bits, ~800 Go libres.
@@ -241,7 +241,7 @@ marché, et la vitesse observée en tokens par seconde.
 ## 6. Dépannage
 
 | Symptôme | Cause probable | Correction |
-|---|---|---|
+| --- | --- | --- |
 | `ollama` : commande introuvable | PATH pas rechargé | Ouvrir un nouveau terminal |
 | `winget` : commande introuvable | App Installer absent | L'installer depuis le Microsoft Store |
 | `ollama ps` n'affiche pas 100% GPU | Modèle trop gros pour la VRAM | Baisser le contexte ou le modèle |
@@ -263,7 +263,7 @@ en particulier pendant les installations. Ne validez pas en rafale.
 Sur un i7-9750H avec 16 Go de RAM :
 
 | Configuration | Vitesse |
-|---|---|
+| --- | --- |
 | `qwen3:4b` entièrement sur GPU 6 Go | 35-45 tok/s |
 | `qwen3:8b` entièrement sur GPU 6 Go, contexte 4096 | 25-30 tok/s |
 | `qwen3:8b` débordant sur le processeur | 8-12 tok/s |

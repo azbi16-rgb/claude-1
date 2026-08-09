@@ -104,17 +104,20 @@ else {
 
 Write-Step 'Etape 3/8 : choix du modele et du contexte'
 
-# Budget VRAM = poids du modele + cache KV + ~500 Mo reserves par Windows.
-# Les seuils ci-dessous laissent cette marge.
+# La regle vit dans scripts/lib pour rester testable sans rien installer.
+. (Join-Path $PSScriptRoot 'lib/Select-LocalModel.ps1')
+
+$choix = Select-LocalModel -VramMB $vramMB
+$ctx   = $choix.Context
+
 if ($Model) {
     $chosen = $Model
-    $ctx    = if ($vramMB -ge 7000) { 8192 } else { 4096 }
     Write-Note "Modele impose par -Model : $chosen"
 }
-elseif ($vramMB -ge 7000) { $chosen = 'qwen3:8b'; $ctx = 8192 }
-elseif ($vramMB -ge 5500) { $chosen = 'qwen3:8b'; $ctx = 4096 }
-elseif ($vramMB -ge 3500) { $chosen = 'qwen3:4b'; $ctx = 8192 }
-else                      { $chosen = 'qwen3:4b'; $ctx = 4096 }
+else {
+    $chosen = $choix.Model
+    Write-Note "Raison : $($choix.Reason)"
+}
 
 Write-Ok "Modele  : $chosen"
 Write-Ok "Contexte: $ctx tokens"

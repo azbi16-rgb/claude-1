@@ -1,0 +1,14 @@
+{
+  "name": "claude-1",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Guide et script d'installation d'une IA locale sur PC Windows",
+  "scripts": {
+    "lint": "markdownlint-cli2",
+    "test": "pwsh -NoProfile -File scripts/tests/run-tests.ps1"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "markdownlint-cli2": "^0.23.2"
+  }
+}

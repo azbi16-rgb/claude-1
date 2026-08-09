@@ -1,0 +1,14 @@
+{
+  "config": {
+    // La documentation contient des tableaux et des blocs de commandes longs.
+    "MD013": false,
+    // Des titres identiques peuvent réapparaître dans des sections distinctes.
+    "MD024": { "siblings_only": true },
+    // Le HTML inline reste utile ponctuellement.
+    "MD033": false,
+    // Le premier titre n'est pas toujours un H1 (badges, préambule).
+    "MD041": false
+  },
+  "globs": ["**/*.md"],
+  "ignores": ["node_modules/**"]
+}

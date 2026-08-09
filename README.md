@@ -6,7 +6,7 @@ Notes et outils d'installation d'une **IA locale** sur PC Windows
 ## Contenu
 
 | Fichier | Rôle |
-|---|---|
+| --- | --- |
 | [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md) | Guide complet : choix du modèle selon la VRAM, installation d'Ollama, interfaces graphiques, Git/GitHub, dépannage |
 | [`scripts/install-ia-locale.ps1`](scripts/install-ia-locale.ps1) | Script PowerShell qui fait tout automatiquement |
 
@@ -53,7 +53,7 @@ divisée par trois ou quatre — sans aucun message d'erreur. D'où l'étape 7 :
 graphique ou sur le processeur.
 
 | VRAM | Modèle | Contexte |
-|---|---|---|
+| --- | --- | --- |
 | 8 Go et + | `qwen3:8b` | 8192 |
 | 6 Go | `qwen3:8b` | 4096 |
 | 4 Go | `qwen3:4b` | 8192 |
