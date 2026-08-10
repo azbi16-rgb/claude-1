@@ -45,6 +45,17 @@ plus structurantes :
   détectés partout : ce sont eux qui arrêtent une tendance.
 - **Le test fait la différence.** Un spring non testé passe en surveillance,
   pas en signal. C'est la seule mesure qui sépare proprement le vrai du faux.
+- **Le prix de référence vient des bougies, pas du tick.** Si le flux de ticks
+  du terminal se fige, `SYMBOL_BID` reste bloqué pendant que l'historique
+  avance, et plans comme distances de confluence sont calculés contre un prix
+  faux. Observé le 10/08/2026 : Bid figé à 4337,44 pendant 36 minutes alors que
+  les bougies M1 montaient à 4394,98 — 57 points d'écart, qui inversaient le
+  signe de 3 zones de confluence sur 4. L'écart est désormais signalé en tête
+  de rapport au lieu d'être subi.
+- **Un range que le prix a quitté ne donne pas de signal.** Le rapport annonçait
+  simultanément « RANGE VALIDE » et « le range est CASSÉ ». Tant qu'aucune
+  clôture ne confirme la cassure (SOS/SOW), la lecture directionnelle du range
+  est suspendue et aucun setup n'en est tiré.
 
 ## Banc de validation
 

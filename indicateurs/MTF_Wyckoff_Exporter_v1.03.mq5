@@ -144,7 +144,7 @@ double g_trHi[TF_COUNT], g_trLo[TF_COUNT];
 double g_springLo[TF_COUNT], g_utHi[TF_COUNT];
 double g_atrTF[TF_COUNT], g_scTF[TF_COUNT];
 double g_swingLo[TF_COUNT], g_swingHi[TF_COUNT];
-bool   g_isRange[TF_COUNT];
+bool   g_isRange[TF_COUNT], g_breaking[TF_COUNT];
 bool   g_hasSpring[TF_COUNT], g_hasUT[TF_COUNT];
 bool   g_hasSpringTest[TF_COUNT], g_hasUTTest[TF_COUNT];
 bool   g_hasSOS[TF_COUNT], g_hasSOW[TF_COUNT];
@@ -333,6 +333,30 @@ bool IsFreshEvent(ENUM_TIMEFRAMES tf, int bars)
    if(bars <= 0)                  return(false);
    if(bars > InpAlertMaxBars)     return(false);
    return((long)PeriodSeconds(tf)*bars <= (long)InpAlertMaxDays*86400);
+}
+
+//+------------------------------------------------------------------+
+//| Prix de reference de l'analyse                                   |
+//| Toute l'analyse est batie sur les BOUGIES. Si le flux de ticks du |
+//| terminal se fige (symbole non selectionne au Market Watch, feed   |
+//| interrompu), SYMBOL_BID reste bloque sur sa derniere valeur alors |
+//| que l'historique continue d'avancer, et plans et distances de     |
+//| confluence sont calcules contre un prix faux. Observe le          |
+//| 10/08/2026 sur XAUUSD : Bid fige a 4337.44 pendant 36 minutes     |
+//| pendant que les bougies M1 montaient a 4394.98. Les 57 points     |
+//| d'ecart inversaient le signe de 3 zones de confluence sur 4 :     |
+//| des niveaux SOUS le prix etaient annonces au-DESSUS.              |
+//| On prend donc la cloture de la bougie en cours comme reference,   |
+//| et on signale l'ecart au lieu de le subir.                        |
+//+------------------------------------------------------------------+
+double ReferencePrice(double bid, double &gap)
+{
+   gap = 0.0;
+   double barPrice = iClose(_Symbol, PERIOD_M1, 0);
+   if(barPrice <= 0) barPrice = iClose(_Symbol, _Period, 0);
+   if(barPrice <= 0) return(bid);          // pas d'historique : on subit le tick
+   if(bid > 0) gap = bid - barPrice;
+   return(barPrice);
 }
 
 //+------------------------------------------------------------------+
@@ -529,12 +553,26 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    double prevMove  = rates[W].close - rates[Wprev].close;
    double prevSigma = sigmaBar*MathSqrt((double)MathMax(Wprev-W, 1));
 
+   // Le prix a-t-il deja quitte le range ? Annoncer "DISTRIBUTION potentielle"
+   // alors que le prix est 22% de largeur AU-DESSUS du creek est contradictoire :
+   // le rapport disait a la fois "RANGE VALIDE" et "le range est CASSE". Tant
+   // qu'aucune cloture ne confirme la cassure (SOS/SOW), la lecture
+   // directionnelle du range est SUSPENDUE, pas inversee.
+   int rangeBreak = 0;
+   if(isRange)
+   {
+      if(price > trHi)      rangeBreak = +1;
+      else if(price < trLo) rangeBreak = -1;
+   }
+
    int stateCode; string state;
    if(isRange)
    {
       if(prevMove < -prevSigma)     { stateCode = 1; state = "ACCUMULATION potentielle (range valide apres baisse)"; }
       else if(prevMove > prevSigma) { stateCode = 2; state = "DISTRIBUTION potentielle (range valide apres hausse)"; }
       else                          { stateCode = 0; state = "RANGE valide / consolidation neutre"; }
+      if(rangeBreak > 0) state += " -- MAIS le prix est DEJA AU-DESSUS du creek : lecture suspendue";
+      if(rangeBreak < 0) state += " -- MAIS le prix est DEJA SOUS l'ice : lecture suspendue";
    }
    else if(zMove >= InpTrendZ)   { stateCode = 3; state = "MARKUP (tendance haussiere en cours)"; }
    else if(zMove <= -InpTrendZ)  { stateCode = 4; state = "MARKDOWN (tendance baissiere en cours)"; }
@@ -743,7 +781,26 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    // ----- Phase + score : un seul arbre, pas de double comptage -----
    string phase = "";
    double phaseScore = 0;
-   if(stateCode == 1)               // ACCUMULATION
+   if(rangeBreak != 0)              // RANGE EN COURS DE RESOLUTION
+   {
+      // Le prix est hors des bornes. Deux cas seulement : la cassure est
+      // confirmee par une cloture avec volume (SOS/SOW, phase D), ou elle ne
+      // l'est pas et l'on n'a rien a dire. Pas de biais directionnel herite
+      // d'un contexte que le prix vient de quitter.
+      if(rangeBreak > 0)
+      {
+         if(sosIdx > 0){ phase = "phase D (SOS confirme : sortie haussiere du range)";               phaseScore = +1.20; }
+         else          { phase = "sortie haussiere NON CONFIRMEE (aucune cloture au-dela du creek "
+                                 "avec volume) : attendre le SOS ou le retour dans le range";        phaseScore =  0.00; }
+      }
+      else
+      {
+         if(sowIdx > 0){ phase = "phase D (SOW confirme : sortie baissiere du range)";               phaseScore = -1.20; }
+         else          { phase = "sortie baissiere NON CONFIRMEE (aucune cloture au-dela de l'ice "
+                                 "avec volume) : attendre le SOW ou le retour dans le range";        phaseScore =  0.00; }
+      }
+   }
+   else if(stateCode == 1)          // ACCUMULATION
    {
       // L'ecart entre spring teste (+1.50) et spring non teste (+0.60) est
       // mesure, pas arbitraire : sur 200 ranges synthetiques, le TEST ressort
@@ -808,6 +865,7 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    // ----- Stockage plan + confluence + alertes -----
    g_state[tfIndex]        = stateCode;
    g_isRange[tfIndex]      = isRange;
+   g_breaking[tfIndex]     = (rangeBreak != 0);
    g_trHi[tfIndex]         = trHi;
    g_trLo[tfIndex]         = trLo;
    g_scTF[tfIndex]         = sc;
@@ -982,12 +1040,15 @@ string BuildWyckoffPlan(double price, double totalBias)
    bool any = false;
 
    // ----- ACHAT : accumulation valide + spring ou SOS
+   // Un range que le prix a deja quitte ne fournit pas de setup : ses bornes
+   // ne sont plus des references d'entree tant que la cassure n'est pas
+   // tranchee (confirmee par un SOS/SOW, ou annulee par un retour dedans).
    int buyTF = -1;
    for(int k = IDX_D1; k <= IDX_H1; k++)
-      if(g_state[k] == 1 && g_hasSpring[k] && g_hasSpringTest[k]){ buyTF = k; break; }
+      if(g_state[k] == 1 && !g_breaking[k] && g_hasSpring[k] && g_hasSpringTest[k]){ buyTF = k; break; }
    if(buyTF < 0)
       for(int k = IDX_D1; k <= IDX_H1; k++)
-         if(g_state[k] == 1 && (g_hasSpring[k] || g_hasSOS[k])){ buyTF = k; break; }
+         if(g_state[k] == 1 && !g_breaking[k] && (g_hasSpring[k] || g_hasSOS[k])){ buyTF = k; break; }
 
    if(buyTF >= 0)
    {
@@ -1031,10 +1092,10 @@ string BuildWyckoffPlan(double price, double totalBias)
    // ----- VENTE : distribution valide + upthrust ou SOW
    int sellTF = -1;
    for(int k = IDX_D1; k <= IDX_H1; k++)
-      if(g_state[k] == 2 && g_hasUT[k] && g_hasUTTest[k]){ sellTF = k; break; }
+      if(g_state[k] == 2 && !g_breaking[k] && g_hasUT[k] && g_hasUTTest[k]){ sellTF = k; break; }
    if(sellTF < 0)
       for(int k = IDX_D1; k <= IDX_H1; k++)
-         if(g_state[k] == 2 && (g_hasUT[k] || g_hasSOW[k])){ sellTF = k; break; }
+         if(g_state[k] == 2 && !g_breaking[k] && (g_hasUT[k] || g_hasSOW[k])){ sellTF = k; break; }
 
    if(sellTF >= 0)
    {
@@ -1087,6 +1148,14 @@ string BuildWyckoffPlan(double price, double totalBias)
          break;
       }
    }
+   for(int k = IDX_D1; k <= IDX_H1; k++)
+      if(g_breaking[k])
+      {
+         any = true;
+         s += StringFormat("RANGE %s EN RESOLUTION : le prix a quitte les bornes (%s / %s) sans cloture de confirmation.\n"
+                           "    Aucun setup tant que la cassure n'est pas tranchee : SOS/SOW la confirme, un retour dans le range l'annule.\n",
+                g_tfNames[k], DoubleToString(g_trLo[k],_Digits), DoubleToString(g_trHi[k],_Digits));
+      }
    if(!any) s += "Aucun setup Wyckoff exploitable sur D1/H4/H1 pour le moment.\n";
 
    s += StringFormat("Biais Wyckoff normalise : %+.2f / 2.55 -> %s\n", totalBias,
@@ -1105,6 +1174,8 @@ void WriteAnalysis()
 {
    double   bid  = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    double   ask  = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double   tickGap = 0.0;
+   double   price   = ReferencePrice(bid, tickGap);   // reference = les bougies
    datetime now  = TimeCurrent();
 
    ArrayResize(g_confLvl,0);
@@ -1112,7 +1183,7 @@ void WriteAnalysis()
    g_alerts = "";
    for(int z = 0; z < TF_COUNT; z++)
    {
-      g_state[z]=5; g_isRange[z]=false;
+      g_state[z]=5; g_isRange[z]=false; g_breaking[z]=false;
       g_trHi[z]=0; g_trLo[z]=0; g_springLo[z]=0; g_utHi[z]=0;
       g_atrTF[z]=0; g_scTF[z]=0; g_swingLo[z]=0; g_swingHi[z]=0;
       g_hasSpring[z]=false; g_hasUT[z]=false;
@@ -1134,7 +1205,13 @@ void WriteAnalysis()
    body += "############################################################\n";
    body += StringFormat("Symbole : %s\n", _Symbol);
    body += StringFormat("Date/Heure serveur : %s (%s)\n", TimeToString(now, TIME_DATE|TIME_SECONDS), dayNames[dtNow.day_of_week]);
-   body += StringFormat("Prix Bid : %s   |   Ask : %s\n", DoubleToString(bid,_Digits), DoubleToString(ask,_Digits));
+   body += StringFormat("Prix de reference (cloture bougie en cours) : %s\n", DoubleToString(price,_Digits));
+   body += StringFormat("Tick terminal : Bid %s | Ask %s\n", DoubleToString(bid,_Digits), DoubleToString(ask,_Digits));
+   if(price > 0 && MathAbs(tickGap) > price*0.001)
+      body += StringFormat("ATTENTION : le tick du terminal s'ecarte de %+.2f des bougies (%.2f%%).\n"
+                           "Le flux de ticks est probablement fige (symbole absent du Market Watch ou feed\n"
+                           "interrompu). L'analyse utilise les bougies ; ne pas se fier au Bid ci-dessus.\n",
+                tickGap, tickGap/price*100.0);
    body += "\nLEGENDE WYCKOFF : SC/BC=Selling/Buying Climax (volume extreme aux bornes).\n";
    body += "Spring=faux depassement du bas du range puis reintegration (piege baissier).\n";
    body += "Upthrust (UT/UTAD)=faux depassement du haut puis reintegration (piege haussier).\n";
@@ -1205,7 +1282,7 @@ void WriteAnalysis()
    if(InpAddConfluence)
    {
       body += "\n----- CONFLUENCE DES NIVEAUX (multi-TF) -----\n";
-      body += BuildConfluence(bid);
+      body += BuildConfluence(price);
    }
 
    if(InpAddTradePlan)
@@ -1214,8 +1291,8 @@ void WriteAnalysis()
       double htfBias = (g_scTF[IDX_D1]*TFWeight(PERIOD_D1)
                       + g_scTF[IDX_H4]*TFWeight(PERIOD_H4)
                       + g_scTF[IDX_H1]*TFWeight(PERIOD_H1)) / wHtf;
-      body += BuildHTFPlan(bid, htfBias);
-      body += BuildWyckoffPlan(bid, totalBias);
+      body += BuildHTFPlan(price, htfBias);
+      body += BuildWyckoffPlan(price, totalBias);
    }
    body += "==================================================\n\n";
 
