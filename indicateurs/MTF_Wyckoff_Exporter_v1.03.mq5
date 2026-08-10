@@ -92,6 +92,7 @@
 input string  InpFileName       = "Wyckoff_Analysis.txt"; // Nom du fichier de sortie
 input int     InpBars           = 300;   // Nb de bougies analysees par timeframe
 input int     InpRangeWindow    = 60;    // Fenetre du trading range (bougies)
+input int     InpMaxLookbackDays= 730;   // Plafond calendaire de la fenetre (jours)
 input int     InpEventLookback  = 40;    // Bougies scannees pour les evenements
 input int     InpATRPeriod      = 14;    // Periode ATR
 //--- Validation du trading range (v1.03)
@@ -542,7 +543,17 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    // InpOutlierPct % de bougies les plus extremes. Sans cette borne robuste,
    // injecter un vrai spring faisait tomber la validation du range de 200/200
    // a 112/200 : le spring detruisait le range qu'il est cense confirmer.
+   // Plafond CALENDAIRE. 60 bougies ne signifient pas la meme chose partout :
+   // en MN1 cela fait cinq ans, et ce timeframe pese 2.00 sur une somme de
+   // poids de 8.85. Une lecture de tendance a cinq ans representait ainsi plus
+   // de 40 % de la masse du score global (mesure du 10/08 : MN1 apportait
+   // +1.70 sur +2.64) alors que son horizon n'est pas celui d'un trade H1.
+   // Le plafond ne touche que le MN1 (60 -> 24 bougies a 730 jours) : partout
+   // ailleurs 60 bougies restent en deca de deux ans.
    int W = MathMin(total-2, InpRangeWindow);
+   int barsPerCap = (PeriodSeconds(tf) > 0)
+                    ? (int)((long)InpMaxLookbackDays*86400 / PeriodSeconds(tf)) : W;
+   if(barsPerCap >= 12 && barsPerCap < W) W = barsPerCap;
    double lowsArr[], highsArr[];
    ArrayResize(lowsArr, W); ArrayResize(highsArr, W);
    for(int i = 1; i <= W; i++)
@@ -824,7 +835,9 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
 
    // ----- Dominance demande / offre (30 dernieres bougies) -----
    double vUp = 0, vDn = 0;
-   int domN = MathMin(total-1, 30);
+   // Meme raison : 30 bougies MN1 feraient 30 mois de "volume recent". La
+   // dominance ne regarde jamais plus loin que la fenetre d'analyse elle-meme.
+   int domN = MathMin(MathMin(total-1, 30), W);
    for(int i = 1; i <= domN; i++)
    {
       double v = (double)rates[i].tick_volume;
@@ -996,7 +1009,8 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    // ----- Bloc texte -----
    string s = "";
    s += "================ " + tfName + " ================\n";
-   s += StringFormat("Bougies analysees : %d\n", total);
+   s += StringFormat("Bougies analysees : %d | fenetre d'analyse : %d bougies (%s)\n",
+          total, W, FormatAge(tf, W));
    s += StringFormat("Contexte Wyckoff : %s\n", state);
    s += StringFormat("Phase estimee : %s\n", phase);
    s += StringFormat("Validation du range : %s -> %s\n", rangeDiag, (isRange ? "RANGE VALIDE" : "PAS DE RANGE"));
@@ -1394,6 +1408,7 @@ void WriteAnalysis()
       {
          if(!g_isRange[k]) continue;
          if(g_hasSpring[k])
+         {
             evLines += StringFormat("  %-4s SPRING a %s (%s)%s | range %s / %s | %s\n",
                  g_tfNames[k], DoubleToString(g_springLo[k],_Digits),
                  FormatAge(g_tfs[k], g_springAge[k]),
@@ -1401,7 +1416,17 @@ void WriteAnalysis()
                  DoubleToString(g_trLo[k],_Digits), DoubleToString(g_trHi[k],_Digits),
                  (g_breakDir[k] > 0 ? "prix DEJA au-dessus du creek : sequence d'accumulation coherente"
                  : (g_breakDir[k] < 0 ? "prix sous l'ice : spring invalide" : "prix dans le range")));
+            // Les niveaux qui transforment l'hypothese en signal, ou la tuent.
+            // Le plan ne couvre que D1/H4/H1 : sans cette ligne, un spring sur
+            // un autre timeframe restait sans declencheur exploitable.
+            evLines += StringFormat("       declencheur : cloture > %s avec volume (SOS)  |  invalidation : cloture < %s\n",
+                 DoubleToString(g_trHi[k],_Digits), DoubleToString(g_springLo[k],_Digits));
+            if(!g_hasSpringTest[k])
+               evLines += StringFormat("       spring NON teste : un test (retour vers %s sur volume < %.0f%% du spring) le confirmerait\n",
+                    DoubleToString(g_springLo[k],_Digits), InpTestVolRatio*100.0);
+         }
          if(g_hasUT[k])
+         {
             evLines += StringFormat("  %-4s UPTHRUST a %s (%s)%s | range %s / %s | %s\n",
                  g_tfNames[k], DoubleToString(g_utHi[k],_Digits),
                  FormatAge(g_tfs[k], g_utAge[k]),
@@ -1409,6 +1434,12 @@ void WriteAnalysis()
                  DoubleToString(g_trLo[k],_Digits), DoubleToString(g_trHi[k],_Digits),
                  (g_breakDir[k] < 0 ? "prix DEJA sous l'ice : sequence de distribution coherente"
                  : (g_breakDir[k] > 0 ? "prix au-dessus du creek : upthrust invalide" : "prix dans le range")));
+            evLines += StringFormat("       declencheur : cloture < %s avec volume (SOW)  |  invalidation : cloture > %s\n",
+                 DoubleToString(g_trLo[k],_Digits), DoubleToString(g_utHi[k],_Digits));
+            if(!g_hasUTTest[k])
+               evLines += StringFormat("       UTAD NON teste : un LPSY (retour vers %s sur volume < %.0f%% de l'UT) le confirmerait\n",
+                    DoubleToString(g_utHi[k],_Digits), InpTestVolRatio*100.0);
+         }
          if(g_hasSOS[k]) evLines += StringFormat("  %-4s SOS confirme (cassure du creek %s avec volume)\n", g_tfNames[k], DoubleToString(g_trHi[k],_Digits));
          if(g_hasSOW[k]) evLines += StringFormat("  %-4s SOW confirme (cassure de l'ice %s avec volume)\n", g_tfNames[k], DoubleToString(g_trLo[k],_Digits));
       }

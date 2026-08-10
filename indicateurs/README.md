@@ -53,6 +53,13 @@ plus structurantes :
   signe de 3 zones de confluence sur 4. L'écart est désormais signalé en tête
   de rapport, avec un diagnostic du terminal (symbole dans le Market Watch,
   connexion, mode de trading, âge du dernier tick) pour pointer la cause.
+- **La fenêtre d'analyse est plafonnée en calendaire.** 60 bougies ne veulent
+  pas dire la même chose partout : en MN1 cela faisait cinq ans, pour un
+  timeframe qui pèse 2,00 sur une somme de poids de 8,85 — soit plus de 40 % de
+  la masse du score, avec un horizon qui n'est pas celui d'un trade H1.
+  `InpMaxLookbackDays` (730 par défaut) borne la fenêtre ; seul le MN1 est
+  concerné, qui passe de 60 à 24 bougies. La dominance du volume suit la même
+  fenêtre.
 - **Les événements priment sur l'antériorité.** Le mouvement qui précède un
   range n'est qu'un a priori. Ce qui distingue une re-accumulation d'une
   distribution, ce sont les événements *dedans* : un spring au plancher signe
@@ -106,12 +113,6 @@ les chiffres cités dans les commentaires du code.
 - Les marchés de référence du banc sont synthétiques. Ils prouvent qu'un
   détecteur ne se déclenche pas sur du bruit et se déclenche sur une structure
   connue ; ils ne remplacent pas un backtest sur données réelles.
-- **La fenêtre d'analyse vaut 60 bougies sur tous les timeframes.** En MN1 cela
-  fait cinq ans. Le MN1 pesant 2,00 sur une somme de poids de 8,85, une lecture
-  de tendance à cinq ans peut représenter à elle seule plus de 40 % de la masse
-  du score global — observé le 10/08/2026 : MN1 apportait +1,70 sur +2,48. Le
-  chiffre reste juste, mais son horizon n'est pas celui d'un trade H1. Rendre
-  `InpRangeWindow` dépendant du timeframe reste à faire.
 - L'état bascule sur un seuil (`|z|` contre `InpTrendZ`). Deux bougies peuvent
   suffire à faire passer un timeframe de `MARKUP` à `RANGE`. Le rapport signale
   désormais `[PROCHE DU SEUIL]` quand `|z|` est à moins de 0,20 du seuil, mais
