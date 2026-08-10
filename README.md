@@ -9,6 +9,7 @@ Notes et outils d'installation d'une **IA locale** sur PC Windows
 | --- | --- |
 | [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md) | Guide complet : choix du modèle selon la VRAM, installation d'Ollama, interfaces graphiques, Git/GitHub, dépannage |
 | [`scripts/install-ia-locale.ps1`](scripts/install-ia-locale.ps1) | Script PowerShell qui fait tout automatiquement |
+| [`DERIV-API.md`](DERIV-API.md) | Annexe : connexion en lecture seule à l'API Deriv (cotations, état du compte) |
 
 ## Démarrage rapide
 

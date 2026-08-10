@@ -14,7 +14,10 @@ La langue du dépôt est le **français**, y compris les messages de commit.
 | `INSTALL-IA-LOCALE.md` | Guide détaillé |
 | `scripts/install-ia-locale.ps1` | Installation automatisée sous Windows |
 | `scripts/lib/Select-LocalModel.ps1` | Règle VRAM → modèle, isolée pour être testable |
-| `scripts/tests/run-tests.ps1` | Tests : syntaxe des scripts + logique de choix |
+| `DERIV-API.md` | Connexion à l'API Deriv : jeton, usage, dépannage |
+| `scripts/deriv/Connect-DerivApi.ps1` | Client WebSocket Deriv, en lecture seule |
+| `scripts/tests/Start-MockDerivApi.ps1` | Faux serveur Deriv local, pour tester le client sans réseau |
+| `scripts/tests/run-tests.ps1` | Tests : syntaxe des scripts + logique de choix + session Deriv |
 
 ## Commandes
 
@@ -44,6 +47,12 @@ plutôt que de la contourner, et se termine par un `ollama ps` qui prouve que le
 modèle tourne bien sur le GPU. C'est le cœur de l'outil : un modèle qui déborde
 de la VRAM voit sa vitesse divisée par trois ou quatre **sans aucun message
 d'erreur**.
+
+**Aucun secret dans le dépôt.** Les jetons d'API se lisent dans des variables
+d'environnement, jamais dans un fichier suivi par Git. Un test balaie les
+sources à la recherche d'un jeton et échoue s'il en trouve un. Le client Deriv
+reste en lecture seule : un test échoue si un mot-clé d'exécution d'ordre y
+apparaît.
 
 **Les seuils de VRAM se justifient par le calcul.** Ils ne sont pas arbitraires :
 poids du modèle + cache KV + ~500 Mo réservés par le système. Modifier un seuil

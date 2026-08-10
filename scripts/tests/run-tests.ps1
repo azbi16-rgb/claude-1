@@ -139,6 +139,140 @@ Test-Case 'aucune commande destructrice' {
     }
 }
 
+# ----------------------------------------- 4. garde-fous du client Deriv --
+
+Write-Host "`nGarde-fous du client API Deriv" -ForegroundColor Cyan
+
+$deriv = Join-Path $repo 'scripts/deriv/Connect-DerivApi.ps1'
+$derivTexte = Get-Content -Raw -Path $deriv
+
+Test-Case 'le jeton est lu dans l environnement, jamais code en dur' {
+    if ($derivTexte -notmatch '\$env:DERIV_API_TOKEN') {
+        throw 'le script ne lit pas DERIV_API_TOKEN'
+    }
+}
+
+Test-Case 'aucun jeton reel ne traine dans le depot' {
+    # Motif assemble a l execution : le litteral complet ne doit apparaitre
+    # nulle part, pas meme dans ce fichier de test.
+    $motif = 'pat' + '_[0-9a-fA-F]{24,}'
+    $fichiers = Get-ChildItem -Path $repo -Include '*.ps1', '*.md', '*.json' -Recurse -File |
+        Where-Object { $_.FullName -notmatch 'node_modules' }
+    foreach ($f in $fichiers) {
+        $contenu = Get-Content -Raw -Path $f.FullName
+        if ($contenu -match $motif) {
+            $rel = [IO.Path]::GetRelativePath($repo, $f.FullName)
+            throw "jeton API expose dans $rel"
+        }
+    }
+}
+
+Test-Case 'le client Deriv reste en lecture seule' {
+    # L API passe les ordres par les cles buy / sell / proposal : leur absence
+    # garantit qu aucune execution n est possible depuis ce script.
+    $interdits = @('\bbuy\b', '\bsell\b', '\bproposal\b', '\bcopy_start\b', '\bcashier\b')
+    foreach ($motif in $interdits) {
+        $m = [regex]::Match($derivTexte, $motif)
+        if ($m.Success) {
+            $ligne = ($derivTexte.Substring(0, $m.Index) -split "`n").Count
+            throw "operation d ecriture ligne $ligne : « $($m.Value) »"
+        }
+    }
+}
+
+# ------------------------------- 5. session Deriv complete contre un faux --
+
+Write-Host "`nSession Deriv de bout en bout (faux serveur local)" -ForegroundColor Cyan
+
+# Un port libre choisi par le systeme : deux executions simultanees ne se
+# marchent pas dessus.
+$sonde = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
+$sonde.Start()
+$port = $sonde.LocalEndpoint.Port
+$sonde.Stop()
+
+$mock = Join-Path $repo 'scripts/tests/Start-MockDerivApi.ps1'
+$job = Start-Job -FilePath $mock -ArgumentList $port, 4, 'jeton-de-test'
+
+function Wait-MockReady {
+    param([int]$Port, [int]$TimeoutSec = 20)
+    $limite = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $limite) {
+        $client = New-Object System.Net.Sockets.TcpClient
+        try {
+            $client.Connect('127.0.0.1', $Port)
+            return $true
+        }
+        catch { Start-Sleep -Milliseconds 250 }
+        finally { $client.Dispose() }
+    }
+    return $false
+}
+
+try {
+    if (-not (Wait-MockReady -Port $port)) {
+        throw "le faux serveur n a pas demarre sur le port $port"
+    }
+    $endpoint = "ws://127.0.0.1:$port"
+
+    Test-Case 'une session valide affiche compte, marche et cotations' {
+        $sortie = & $deriv -Endpoint $endpoint -Token 'jeton-de-test' `
+            -Symbol 'R_75' -TimeoutSec 15 *>&1 | Out-String
+
+        foreach ($attendu in @(
+                'canal WebSocket ouvert'
+                'VRTC1234567'
+                'demo'
+                'Volatility 75 Index'
+                'Connexion operationnelle')) {
+            if ($sortie -notmatch [regex]::Escape($attendu)) {
+                throw "« $attendu » absent de la sortie :`n$sortie"
+            }
+        }
+    }
+
+    Test-Case 'un jeton refuse remonte l erreur de l API' {
+        try {
+            & $deriv -Endpoint $endpoint -Token 'mauvais-jeton' -TimeoutSec 15 *>&1 | Out-Null
+            throw 'aucune erreur levee alors que le jeton est invalide'
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'InvalidToken') {
+                throw "erreur inattendue : $($_.Exception.Message)"
+            }
+        }
+    }
+
+    Test-Case 'un symbole inconnu est signale avant toute cotation' {
+        try {
+            & $deriv -Endpoint $endpoint -Token 'jeton-de-test' `
+                -Symbol 'SYMBOLE_BIDON' -TimeoutSec 15 *>&1 | Out-Null
+            throw 'aucune erreur levee alors que le symbole est inconnu'
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'inconnu') {
+                throw "erreur inattendue : $($_.Exception.Message)"
+            }
+        }
+    }
+
+    Test-Case 'sans jeton, le script explique comment en fournir un' {
+        try {
+            & $deriv -Endpoint $endpoint -Token '' -TimeoutSec 15 *>&1 | Out-Null
+            throw 'aucune erreur levee alors que le jeton est absent'
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'DERIV_API_TOKEN') {
+                throw "message d aide absent : $($_.Exception.Message)"
+            }
+        }
+    }
+}
+finally {
+    Stop-Job $job -ErrorAction SilentlyContinue
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
+}
+
 # ----------------------------------------------------------------- resultat --
 
 Write-Host ''
