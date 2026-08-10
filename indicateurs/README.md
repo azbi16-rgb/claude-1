@@ -51,7 +51,8 @@ plus structurantes :
   faux. Observé le 10/08/2026 : Bid figé à 4337,44 pendant 36 minutes alors que
   les bougies M1 montaient à 4394,98 — 57 points d'écart, qui inversaient le
   signe de 3 zones de confluence sur 4. L'écart est désormais signalé en tête
-  de rapport au lieu d'être subi.
+  de rapport, avec un diagnostic du terminal (symbole dans le Market Watch,
+  connexion, mode de trading, âge du dernier tick) pour pointer la cause.
 - **Un range que le prix a quitté ne donne pas de signal.** Le rapport annonçait
   simultanément « RANGE VALIDE » et « le range est CASSÉ ». Tant qu'aucune
   clôture ne confirme la cassure (SOS/SOW), la lecture directionnelle du range
@@ -88,7 +89,7 @@ ne déclenche aucune entrée.
 Modifier un seuil du `.mq5` implique de relancer ce banc et de mettre à jour
 les chiffres cités dans les commentaires du code.
 
-## Limites assumées
+## Limites assumées et connues
 
 - Le **tick volume** de MT5 n'est pas du volume échangé. Fiable en tendance,
   à relativiser le week-end et sur les séances écourtées (celles-ci sont
@@ -98,3 +99,13 @@ les chiffres cités dans les commentaires du code.
 - Les marchés de référence du banc sont synthétiques. Ils prouvent qu'un
   détecteur ne se déclenche pas sur du bruit et se déclenche sur une structure
   connue ; ils ne remplacent pas un backtest sur données réelles.
+- **La fenêtre d'analyse vaut 60 bougies sur tous les timeframes.** En MN1 cela
+  fait cinq ans. Le MN1 pesant 2,00 sur une somme de poids de 8,85, une lecture
+  de tendance à cinq ans peut représenter à elle seule plus de 40 % de la masse
+  du score global — observé le 10/08/2026 : MN1 apportait +1,70 sur +2,48. Le
+  chiffre reste juste, mais son horizon n'est pas celui d'un trade H1. Rendre
+  `InpRangeWindow` dépendant du timeframe reste à faire.
+- L'état bascule sur un seuil (`|z|` contre `InpTrendZ`). Deux bougies peuvent
+  suffire à faire passer un timeframe de `MARKUP` à `RANGE`. Le rapport signale
+  désormais `[PROCHE DU SEUIL]` quand `|z|` est à moins de 0,20 du seuil, mais
+  aucune hystérésis n'est appliquée.

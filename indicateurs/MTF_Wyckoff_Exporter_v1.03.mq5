@@ -360,6 +360,44 @@ double ReferencePrice(double bid, double &gap)
 }
 
 //+------------------------------------------------------------------+
+//| Diagnostic du flux de ticks                                      |
+//| Signaler l'ecart ne suffit pas : il faut dire OU chercher. On     |
+//| interroge le terminal sur les trois causes possibles - symbole    |
+//| absent du Market Watch, terminal deconnecte, symbole desactive -  |
+//| et on date le dernier tick recu.                                  |
+//+------------------------------------------------------------------+
+string TickDiagnostic()
+{
+   string s = "";
+   bool selected  = (SymbolInfoInteger(_Symbol, SYMBOL_SELECT) != 0);
+   bool connected = (TerminalInfoInteger(TERMINAL_CONNECTED) != 0);
+   long tradeMode = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_MODE);
+
+   s += StringFormat("  - Symbole %s dans le Market Watch : %s\n", _Symbol, (selected ? "OUI" : "NON  <== cause probable"));
+   s += StringFormat("  - Terminal connecte au serveur : %s\n", (connected ? "OUI" : "NON  <== cause probable"));
+   s += StringFormat("  - Mode de trading du symbole : %s\n",
+          (tradeMode == SYMBOL_TRADE_MODE_DISABLED ? "DESACTIVE  <== cause probable" :
+          (tradeMode == SYMBOL_TRADE_MODE_CLOSEONLY ? "cloture uniquement" :
+          (tradeMode == SYMBOL_TRADE_MODE_LONGONLY  ? "achat uniquement" :
+          (tradeMode == SYMBOL_TRADE_MODE_SHORTONLY ? "vente uniquement" : "complet")))));
+
+   MqlTick tick;
+   if(SymbolInfoTick(_Symbol, tick) && tick.time > 0)
+   {
+      long age = (long)TimeCurrent() - (long)tick.time;
+      s += StringFormat("  - Dernier tick recu : %s (il y a %d s)%s\n",
+             TimeToString(tick.time, TIME_DATE|TIME_SECONDS), (int)age,
+             (age > 120 ? "  <== flux arrete" : ""));
+   }
+   else
+      s += "  - Aucun tick disponible pour ce symbole  <== cause probable\n";
+
+   if(selected && connected)
+      s += "  - Si tout est OK ci-dessus : graphique hors ligne ou symbole personnalise ?\n";
+   return(s);
+}
+
+//+------------------------------------------------------------------+
 //| Poids des timeframes                                             |
 //| v1.03 : M30..M1 fortement reduits. Ces quatre TF sont presque     |
 //| parfaitement correles entre eux : en v1.02 ils pesaient 2.0 au    |
@@ -929,8 +967,10 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    s += StringFormat("Derniers swings : bas %s / haut %s\n",
           (swLo>0?DoubleToString(swLo,_Digits):"n/a"), (swHi>0?DoubleToString(swHi,_Digits):"n/a"));
    s += StringFormat("Position : %.1f%% -> %s\n", posRaw, posTxt);
-   s += StringFormat("Deplacement net %d bougies : %s | z = %+.2f (seuil tendance %.2f) | precedent : %s\n",
-          W, DoubleToString(netMove,_Digits), zMove, InpTrendZ, DoubleToString(prevMove,_Digits));
+   s += StringFormat("Deplacement net %d bougies : %s | z = %+.2f (seuil tendance %.2f)%s | precedent : %s\n",
+          W, DoubleToString(netMove,_Digits), zMove, InpTrendZ,
+          (MathAbs(MathAbs(zMove)-InpTrendZ) < 0.20 ? "  [PROCHE DU SEUIL : etat instable d'une bougie a l'autre]" : ""),
+          DoubleToString(prevMove,_Digits));
    s += StringFormat("Evenements : %s\n", events);
    s += StringFormat("Effort vs resultat : %s\n", effort);
    s += StringFormat("Dominance volume (30 bougies) : %s\n", dom);
@@ -1208,10 +1248,13 @@ void WriteAnalysis()
    body += StringFormat("Prix de reference (cloture bougie en cours) : %s\n", DoubleToString(price,_Digits));
    body += StringFormat("Tick terminal : Bid %s | Ask %s\n", DoubleToString(bid,_Digits), DoubleToString(ask,_Digits));
    if(price > 0 && MathAbs(tickGap) > price*0.001)
+   {
       body += StringFormat("ATTENTION : le tick du terminal s'ecarte de %+.2f des bougies (%.2f%%).\n"
-                           "Le flux de ticks est probablement fige (symbole absent du Market Watch ou feed\n"
-                           "interrompu). L'analyse utilise les bougies ; ne pas se fier au Bid ci-dessus.\n",
+                           "L'analyse utilise les bougies ; ne pas se fier au Bid ci-dessus.\n"
+                           "Diagnostic du flux :\n",
                 tickGap, tickGap/price*100.0);
+      body += TickDiagnostic();
+   }
    body += "\nLEGENDE WYCKOFF : SC/BC=Selling/Buying Climax (volume extreme aux bornes).\n";
    body += "Spring=faux depassement du bas du range puis reintegration (piege baissier).\n";
    body += "Upthrust (UT/UTAD)=faux depassement du haut puis reintegration (piege haussier).\n";
