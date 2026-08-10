@@ -9,13 +9,13 @@
 //     v1.02 declarait "range" des que le deplacement net sur W bougies
 //     restait sous 3 x ATR(14). Ce test comparait 60 bougies a un ATR de
 //     14 : le resultat dependait de InpRangeWindow, pas du marche. v1.03
-//     valide le range par trois criteres explicites (largeur bornee en
-//     ATR, chaque borne touchee au moins InpMinTouches fois, deplacement
-//     net inferieur a une fraction de la largeur) et n'appelle "tendance"
-//     qu'un deplacement net significatif face a la VOLATILITE REALISEE
-//     mesuree sur la meme fenetre. Un troisieme etat existe desormais :
-//     INDETERMINE, quand ce n'est ni un range valide ni une tendance
-//     statistiquement nette.
+//     valide le range par trois criteres explicites : largeur bornee en
+//     ATR, chaque borne touchee au moins InpMinTouches fois (touches
+//     DISTINCTES, des bougies consecutives comptent pour une seule), et
+//     absence de tendance mesuree par |z| < InpTrendZ face a la
+//     VOLATILITE REALISEE de la meme fenetre. Un troisieme etat existe
+//     desormais : INDETERMINE, quand ce n'est ni un range valide ni une
+//     tendance statistiquement nette.
 //
 //  2. BORNES ROBUSTES : L'ICE EST UN NIVEAU, PAS UN EXTREME
 //     Un spring perce l'ice par definition. Si la borne est l'extreme brut
@@ -96,10 +96,9 @@ input int     InpEventLookback  = 40;    // Bougies scannees pour les evenements
 input int     InpATRPeriod      = 14;    // Periode ATR
 //--- Validation du trading range (v1.03)
 input double  InpOutlierPct     = 0.05;  // Part des bougies autorisee hors des bornes
-input double  InpMaxRangeATR    = 8.0;   // Largeur max d'un range (x ATR)
+input double  InpMaxRangeATR    = 12.0;  // Largeur max d'un range (x ATR)
 input int     InpMinTouches     = 2;     // Touches minimum de CHAQUE borne
 input double  InpTouchTolPct    = 0.15;  // Tolerance d'une touche (x largeur)
-input double  InpRangeNetPct    = 0.50;  // Deplacement net max d'un range (x largeur)
 input double  InpTrendZ         = 1.50;  // Z-score mini pour parler de tendance
 //--- Evenements (v1.03)
 input double  InpClimaxVolMult  = 2.0;   // Volume climax (x moyenne)
@@ -510,13 +509,20 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    int touchLo  = CountTouches(rates, W, trLo, tol, false);
    bool widthOK = (width > 0 && width <= InpMaxRangeATR*atr);
    bool touchOK = (touchHi >= InpMinTouches && touchLo >= InpMinTouches);
-   bool netOK   = (width > 0 && MathAbs(netMove) <= InpRangeNetPct*width);
-   bool isRange = (widthOK && touchOK && netOK);
+   // Pas de critere de "deplacement net faible devant la largeur" : il faisait
+   // doublon avec le z-test tout en etant faux au sens de Wyckoff. Un range
+   // parcouru du bas vers le haut reste un range - c'est meme le cas normal
+   // d'une accumulation qui aboutit. Sur le rapport XAUUSD du 10/08, ce seul
+   // critere rejetait le M30 (largeur 4.0 ATR, 3 touches en haut, 4 en bas,
+   // z = +0.36) : un range de manuel refuse pour 0.57 au lieu de 0.50.
+   // L'absence de tendance se mesure par |z| < InpTrendZ, et rien d'autre.
+   bool trendOK = (MathAbs(zMove) < InpTrendZ);
+   bool isRange = (widthOK && touchOK && trendOK);
 
-   string rangeDiag = StringFormat("largeur %.1f ATR %s | touches haut %d / bas %d %s | net %.2f x largeur %s",
+   string rangeDiag = StringFormat("largeur %.1f ATR %s | touches haut %d / bas %d %s | z %+.2f %s",
         (atr>0 ? width/atr : 0), (widthOK ? "OK" : "REFUS"),
         touchHi, touchLo, (touchOK ? "OK" : "REFUS"),
-        (width>0 ? MathAbs(netMove)/width : 0), (netOK ? "OK" : "REFUS"));
+        zMove, (trendOK ? "OK (pas de tendance)" : "REFUS (tendance)"));
 
    // ----- Contexte -----
    int Wprev = MathMin(total-2, W*2);
@@ -535,10 +541,16 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    else                          { stateCode = 5; state = "INDETERMINE (ni range valide, ni tendance significative)"; }
 
    // ----- Position dans la fenetre -----
-   double posRaw = (width > 0) ? (price-trLo)/width*100.0 : 50.0;
+   // Hors range valide, mesurer la position contre des bornes robustes n'a pas
+   // de sens : les bougies extremes ayant ete ecartees, le prix sort
+   // couramment de l'intervalle et on affichait des "138%" qui ne veulent rien
+   // dire. On se rabat alors sur les extremes bruts, qui bornent la fenetre.
+   double posRef = (isRange || (hardHi-hardLo) <= 0) ? width : (hardHi-hardLo);
+   double posBase = (isRange || (hardHi-hardLo) <= 0) ? trLo : hardLo;
+   double posRaw = (posRef > 0) ? (price-posBase)/posRef*100.0 : 50.0;
    string posTxt;
    if(!isRange)
-      posTxt = "borne non structurelle (pas de range valide : creek/ice non definis)";
+      posTxt = "indicatif, dans l'amplitude brute (pas de range valide : creek/ice non definis)";
    else if(posRaw > 100.0)
       posTxt = "AU-DESSUS du creek : le range est CASSE (sortie haussiere, pas 'haut de range')";
    else if(posRaw < 0.0)
@@ -1134,8 +1146,9 @@ void WriteAnalysis()
    body += "D=sortie du range (SOS/SOW), E=tendance (markup/markdown).\n";
    body += "Loi effort/resultat : volume eleve sans progression = absorption (retournement).\n";
    body += "\nMETHODE (v1.03) : un TRADING RANGE n'est retenu que s'il est VALIDE\n";
-   body += "(largeur bornee en ATR, chaque borne touchee plusieurs fois, deplacement\n";
-   body += "net faible devant la largeur). L'ice et le creek sont des bornes ROBUSTES :\n";
+   body += "(largeur bornee en ATR, chaque borne touchee plusieurs fois de maniere\n";
+   body += "DISTINCTE, et absence de tendance mesuree par le z-score). L'ice et le\n";
+   body += "creek sont des bornes ROBUSTES :\n";
    body += "les bougies les plus extremes sont ecartees, sinon un spring deplacerait\n";
    body += "la borne qu'il est cense percer. Hors range valide, spring / upthrust /\n";
    body += "SOS / SOW ne sont PAS recherches : ces evenements n'existent que dans un\n";

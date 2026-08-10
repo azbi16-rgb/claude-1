@@ -25,7 +25,7 @@ import sys
 # --- parametres, alignes sur les inputs du .mq5 -----------------------------
 RANGE_W, EVENT_LB, ATR_P = 60, 40, 14
 OUTLIER_PCT = 0.05
-MAX_RANGE_ATR, MIN_TOUCHES, TOUCH_TOL, RANGE_NET, TREND_Z = 8.0, 2, 0.15, 0.50, 1.50
+MAX_RANGE_ATR, MIN_TOUCHES, TOUCH_TOL, TREND_Z = 12.0, 2, 0.15, 1.50
 EVENT_VOL, SPRING_MINPEN, SPRING_MAXPEN = 0.8, 0.25, 1.0
 TEST_TOL, TEST_VOL, BREAK_VOL = 0.5, 0.8, 1.2
 RANGE_ATR_MULT_V102 = 3.0          # le seul critere de range de la v1.02
@@ -104,9 +104,12 @@ def analyse_v103(r):
     z = net / (sig * math.sqrt(W)) if sig > 0 else 0.0
     tol = width * TOUCH_TOL
     t_hi, t_lo = touches(r, W, creek, tol, True), touches(r, W, ice, tol, False)
+    # Pas de critere de deplacement net : il faisait doublon avec le z-test
+    # tout en etant faux au sens de Wyckoff (un range parcouru de bas en haut
+    # reste un range). L'absence de tendance, c'est |z| < TREND_Z, point.
     is_range = (0 < width <= MAX_RANGE_ATR * a
                 and t_hi >= MIN_TOUCHES and t_lo >= MIN_TOUCHES
-                and abs(net) <= RANGE_NET * width)
+                and abs(z) < TREND_Z)
     state = ('RANGE' if is_range else
              'MARKUP' if z >= TREND_Z else
              'MARKDOWN' if z <= -TREND_Z else 'INDETERMINE')

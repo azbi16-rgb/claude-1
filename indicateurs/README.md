@@ -32,10 +32,10 @@ plus structurantes :
 - **Le trading range est validé, plus déduit.** La v1.02 déclarait « range »
   dès que le déplacement net sur 60 bougies restait sous 3 × ATR(14) : le
   résultat dépendait de `InpRangeWindow`, pas du marché. La v1.03 exige une
-  largeur bornée en ATR, au moins deux touches *distinctes* de chaque borne, et
-  un déplacement net faible devant la largeur. La tendance n'est déclarée que
-  si le déplacement net dépasse un seuil *z* face à la volatilité **réalisée**
-  de la même fenêtre. Sinon l'état est `INDETERMINE` et le score vaut 0 :
+  largeur bornée en ATR, au moins deux touches *distinctes* de chaque borne
+  (des bougies consécutives comptent pour une seule visite), et l'absence de
+  tendance mesurée par `|z| < InpTrendZ` face à la volatilité **réalisée** de
+  la même fenêtre. Sinon l'état est `INDETERMINE` et le score vaut 0 :
   l'outil dit qu'il ne sait pas.
 - **L'ice et le creek sont des bornes robustes.** Un spring perce l'ice par
   définition. Si la borne est l'extrême brut de la fenêtre, le spring la
@@ -66,7 +66,8 @@ Résultats sur 200 cas par mesure (code de sortie 0 si tout passe) :
 | Même range sans spring | faux springs | **125/200** | 38/200 |
 | Même range sans spring | faux tests confirmés | non cherché | **0/200** |
 | Marche aléatoire | tendance déclarée | 84/200 | 24/200 |
-| Marche aléatoire | springs | 121/200 | 5/200 |
+| Marche aléatoire | springs | 121/200 | 10/200 |
+| Marche aléatoire | upthrusts | 110/200 | 18/200 |
 
 La ligne décisive est celle du **test** : 184/200 sur de vrais springs, 0/200
 sur du bruit. C'est ce contraste qui justifie l'écart de score entre un spring
