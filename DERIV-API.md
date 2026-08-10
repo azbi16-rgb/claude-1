@@ -121,11 +121,80 @@ La suite lance un **faux serveur Deriv** sur la boucle locale
 session complète, jeton refusé, symbole inconnu, jeton absent. Aucun réseau,
 aucun compte réel, aucun jeton nécessaire.
 
+## Se connecter depuis le cloud (session Claude Code web)
+
+Par défaut, une session cloud tourne avec l'accès réseau **Trusted** : seuls les
+dépôts de paquets, GitHub et quelques SDK sont joignables. Deriv n'y est pas, et
+le proxy répond `403` au `CONNECT` — sur `ws.derivws.com` comme sur
+`api.deriv.com`.
+
+Ce n'est pas une impasse : le niveau d'accès réseau est un réglage de
+l'environnement, que vous contrôlez.
+
+| Niveau | Sorties autorisées |
+| --- | --- |
+| **None** | Aucune |
+| **Trusted** (défaut) | Liste par défaut : paquets, GitHub, SDK cloud |
+| **Custom** | Votre propre liste, avec ou sans la liste par défaut |
+| **Full** | Tout domaine |
+
+### Autoriser Deriv
+
+1. Ouvrir [claude.ai/code](https://claude.ai/code).
+2. Cliquer l'icône de nuage portant le nom de l'environnement, juste au-dessus
+   de la zone de message. Il n'existe pas de page de réglages séparée.
+3. Survoler l'environnement utilisé, cliquer l'icône d'engrenage.
+4. Passer **Network access** de *Trusted* à **Custom**.
+5. Dans **Allowed domains**, un domaine par ligne :
+
+   ```text
+   ws.derivws.com
+   *.derivws.com
+   api.deriv.com
+   ```
+
+6. Cocher **Also include default list of common package managers**, sinon npm,
+   GitHub et l'installation de PowerShell cessent de fonctionner.
+7. Enregistrer, puis **démarrer une nouvelle session** : une session en cours ne
+   relit pas la configuration.
+
+Le client fonctionne tel quel derrière ce proxy : .NET route automatiquement le
+WebSocket par `HTTPS_PROXY`, ce qui a été vérifié dans le conteneur. Seule
+l'autorisation manque. Une fois le domaine ajouté :
+
+```bash
+pwsh -File scripts/deriv/Connect-DerivApi.ps1 -Token "$DERIV_API_TOKEN"
+```
+
+### Le jeton dans un environnement cloud
+
+Le champ **Environment variables** de l'environnement n'est **pas** un coffre à
+secrets : toute personne qui utilise cet environnement peut lire les valeurs, et
+chaque session en reçoit une copie. Pour un environnement personnel, le risque
+vous appartient. Pour un environnement partagé, ne l'y mettez pas : passez le
+jeton dans le message qui lance la session, ou renoncez au cloud pour cet usage.
+
+Dans tous les cas, réservez au cloud un jeton **`read` sur compte démo**,
+distinct de celui du PC, révocable sans conséquence.
+
+### Ce qui n'est pas un pont
+
+Faire transiter la connexion par un relais WebSocket public ou un service tiers
+contournerait la politique réseau au lieu de la régler. C'est un
+contournement, pas un pont : le trafic échapperait au filtrage prévu, et le
+jeton traverserait un intermédiaire inconnu. La liste blanche est la voie
+prévue, et elle prend une minute.
+
+À noter : le trafic des **connecteurs MCP** ne passe pas par cette liste
+blanche. Un serveur MCP exposant Deriv ou MetaTrader 5 joindrait donc le compte
+sans toucher au niveau d'accès réseau — c'est l'autre pont possible, à condition
+de disposer d'un tel serveur.
+
 ## Dépannage
 
 | Symptôme | Cause probable et remède |
 | --- | --- |
-| `connexion impossible ... 403` | Un proxy ou un pare-feu bloque `ws.derivws.com`. C'est notamment le cas de l'environnement conteneurisé de Claude Code : le script doit être lancé depuis le PC. |
+| `connexion impossible` derrière un proxy | La destination est refusée par la politique réseau. Le message nomme le proxy et l'hôte à autoriser : voir [Se connecter depuis le cloud](#se-connecter-depuis-le-cloud-session-claude-code-web). |
 | `API Deriv [InvalidToken]` | Jeton révoqué, mal copié, ou espace en trop. Régénérez-le. |
 | `API Deriv [RateLimit]` | Trop d'appels : attendre une minute. |
 | Erreur TLS / `SecurityProtocol` | PowerShell 5.1 ancien ; le script force TLS 1.2, sinon utiliser PowerShell 7. |

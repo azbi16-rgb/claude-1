@@ -90,7 +90,19 @@ function Connect-DerivSocket {
         $null = $socket.ConnectAsync([Uri]$Uri, $cts.Token).GetAwaiter().GetResult()
     }
     catch {
-        throw "connexion impossible a $Uri : $($_.Exception.Message)"
+        # Derriere un proxy d entreprise ou dans un conteneur cloud, .NET route
+        # deja la connexion par HTTPS_PROXY. Un echec vient alors presque
+        # toujours d un refus de politique, pas d une panne : le dire evite de
+        # chercher la cause du mauvais cote.
+        $indice = ''
+        $proxy = if ($env:HTTPS_PROXY) { $env:HTTPS_PROXY } else { $env:https_proxy }
+        $hote = ([Uri]$Uri).Host
+        if ($proxy -and -not ([Uri]$Uri).IsLoopback) {
+            $indice = "`n  Le trafic passe par le proxy $proxy." +
+                "`n  Si celui-ci refuse la destination, autorisez « $hote » dans la" +
+                "`n  politique reseau (Claude Code : acces reseau « Custom »)."
+        }
+        throw "connexion impossible a $Uri : $($_.Exception.Message)$indice"
     }
     return $socket
 }
