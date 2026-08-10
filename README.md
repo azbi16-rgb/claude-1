@@ -9,6 +9,7 @@ Notes et outils d'installation d'une **IA locale** sur PC Windows
 | --- | --- |
 | [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md) | Guide complet : choix du modèle selon la VRAM, installation d'Ollama, interfaces graphiques, Git/GitHub, dépannage |
 | [`scripts/install-ia-locale.ps1`](scripts/install-ia-locale.ps1) | Script PowerShell qui fait tout automatiquement |
+| [`mcp-deriv/`](mcp-deriv/README.md) | Serveur MCP donnant accès à l'API Deriv : cotations, historique, compte |
 
 ## Démarrage rapide
 
@@ -60,3 +61,19 @@ graphique ou sur le processeur.
 | Pas de GPU | `qwen3:4b` | 4096 |
 
 Détails et justification des seuils dans [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md).
+
+## Connexion à l'API Deriv
+
+Le dossier [`mcp-deriv/`](mcp-deriv/README.md) contient un serveur MCP qui
+branche Claude Code sur l'API Deriv : prix courant avec spread, historique OHLC,
+symboles, solde, positions, historique de trades.
+
+```bash
+cd mcp-deriv && npm install && npm run build
+export DERIV_API_TOKEN="votre-jeton"   # https://app.deriv.com/account/api-token
+```
+
+Le serveur est **en lecture seule par défaut** : les outils d'achat et de vente
+ne sont même pas exposés tant que `DERIV_ENABLE_TRADING` n'est pas activé.
+Configuration et liste complète des outils dans
+[`mcp-deriv/README.md`](mcp-deriv/README.md).

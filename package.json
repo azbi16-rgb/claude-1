@@ -5,7 +5,9 @@
   "description": "Guide et script d'installation d'une IA locale sur PC Windows",
   "scripts": {
     "lint": "markdownlint-cli2",
-    "test": "pwsh -NoProfile -File scripts/tests/run-tests.ps1"
+    "test": "npm run test:ps && npm run test:mcp",
+    "test:ps": "pwsh -NoProfile -File scripts/tests/run-tests.ps1",
+    "test:mcp": "npm --prefix mcp-deriv test"
   },
   "license": "MIT",
   "devDependencies": {

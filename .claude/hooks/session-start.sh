@@ -61,6 +61,17 @@ if [ -f package.json ]; then
   npm install --no-audit --no-fund
 fi
 
+# --- Serveur MCP Deriv ------------------------------------------------------
+#
+# Le serveur a ses propres dépendances et son propre build : sans elles, ni le
+# linter ni les tests du dépôt ne peuvent le valider.
+
+if [ -f mcp-deriv/package.json ]; then
+  echo "Installation des dépendances du serveur MCP Deriv..."
+  npm --prefix mcp-deriv install --no-audit --no-fund
+  npm --prefix mcp-deriv run build
+fi
+
 echo "Environnement prêt."
 echo "  npm run lint  -> vérifie les fichiers Markdown"
-echo "  npm test      -> syntaxe des scripts + logique de choix du modèle"
+echo "  npm test      -> tests PowerShell + tests du serveur MCP Deriv"

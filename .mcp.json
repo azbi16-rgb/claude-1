@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "deriv": {
+      "command": "node",
+      "args": ["mcp-deriv/dist/index.js"],
+      "env": {
+        "DERIV_APP_ID": "${DERIV_APP_ID:-1089}",
+        "DERIV_API_TOKEN": "${DERIV_API_TOKEN:-}",
+        "DERIV_LANG": "${DERIV_LANG:-FR}",
+        "DERIV_ENABLE_TRADING": "${DERIV_ENABLE_TRADING:-0}"
+      }
+    }
+  }
+}
