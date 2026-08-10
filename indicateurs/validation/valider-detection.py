@@ -144,8 +144,27 @@ def analyse_v103(r):
                         and r[j]['c'] > ice and r[j]['v'] <= s_vol * TEST_VOL):
                     test = j
                     break
+    # Sous-classification accumulation / distribution, puis RECONCILIATION.
+    # Le mouvement anterieur n'est qu'un a priori : en Wyckoff ce sont les
+    # evenements DANS le range qui tranchent. Un range qui suit une hausse
+    # mais contient un spring est une RE-accumulation, pas une distribution.
+    contexte = None
+    if is_range:
+        w_prev = min(total - 2, W * 2)
+        prev_move = r[W]['c'] - r[w_prev]['c']
+        prev_sigma = sig * math.sqrt(max(w_prev - W, 1))
+        if prev_move < -prev_sigma:
+            contexte = 'ACCUMULATION'
+        elif prev_move > prev_sigma:
+            contexte = 'DISTRIBUTION'
+        else:
+            contexte = 'NEUTRE'
+        if spring > 0 and ut < 0 and contexte != 'ACCUMULATION':
+            contexte = 'ACCUMULATION'          # reconciliation
+        elif ut > 0 and spring < 0 and contexte != 'DISTRIBUTION':
+            contexte = 'DISTRIBUTION'
     return dict(state=state, spring=spring, ut=ut, test=test, z=z,
-                touches=(t_hi, t_lo), width_atr=width / a)
+                touches=(t_hi, t_lo), width_atr=width / a, contexte=contexte)
 
 
 # --- marches de reference --------------------------------------------------
@@ -180,16 +199,18 @@ def marche_aleatoire(seed):
     return build(closes, [1000 + rnd.randint(-100, 100) for _ in range(N_BARS)], rnd)
 
 
-def range_wyckoff(seed, avec_spring):
-    """Baisse prealable puis oscillation 98-102. avec_spring injecte un vrai
+def range_wyckoff(seed, avec_spring, apres_hausse=False):
+    """Mouvement prealable puis oscillation 98-102. avec_spring injecte un vrai
     spring (perce l'ice de ~0.9, cloture dedans, gros volume) et son test
-    (revient sur le niveau, volume reduit)."""
+    (revient sur le niveau, volume reduit). apres_hausse inverse le mouvement
+    prealable : le range suit alors une HAUSSE, ce qui pousse l'a priori vers
+    DISTRIBUTION alors que le spring impose une RE-ACCUMULATION."""
     rnd = random.Random(seed)
     closes, vols = [], []
     for i in range(N_BARS):
         pos = i - (N_BARS - 70)
         if pos < 0:
-            closes.append(140 - 0.6 * i)
+            closes.append(60 + 0.6 * i if apres_hausse else 140 - 0.6 * i)
             vols.append(1000)
         else:
             closes.append(100 + 2 * math.sin(pos / 3.0) + rnd.gauss(0, 0.3))
@@ -247,6 +268,17 @@ def main():
     print(f"  reference v1.02 : springs {taux(analyse_v102, range_wyckoff, False, 'spring', 3000):3d}/{N_CAS}")
     verifie("v1.03 limite les faux springs", taux(analyse_v103, range_wyckoff, False, 'spring', 3000), int(N_CAS * 0.30), 'max')
     verifie("v1.03 ne confirme JAMAIS un faux spring", taux(analyse_v103, range_wyckoff, False, 'test', 3000), 0, 'max')
+
+    print("\n[3bis] Range apres une HAUSSE contenant un spring (reconciliation)")
+    n_reconcilie = n_range = 0
+    for s_ in range(N_CAS):
+        o = analyse_v103(range_wyckoff(5000 + s_, True, apres_hausse=True))
+        if o['state'] == 'RANGE':
+            n_range += 1
+            if o['spring'] > 0 and o['contexte'] == 'ACCUMULATION':
+                n_reconcilie += 1
+    print(f"  ranges valides detectes : {n_range}/{N_CAS}")
+    verifie("spring apres hausse -> RE-ACCUMULATION, pas distribution", n_reconcilie, int(N_CAS * 0.75), 'min')
 
     print("\n[4] Marche aleatoire (aucune structure : tout doit etre bas)")
     print(f"  reference v1.02 : tendance {taux(analyse_v102, marche_aleatoire, None, 'TENDANCE', 4000):3d}/{N_CAS}"

@@ -53,6 +53,12 @@ plus structurantes :
   signe de 3 zones de confluence sur 4. L'écart est désormais signalé en tête
   de rapport, avec un diagnostic du terminal (symbole dans le Market Watch,
   connexion, mode de trading, âge du dernier tick) pour pointer la cause.
+- **Les événements priment sur l'antériorité.** Le mouvement qui précède un
+  range n'est qu'un a priori. Ce qui distingue une re-accumulation d'une
+  distribution, ce sont les événements *dedans* : un spring au plancher signe
+  une absorption. Observé le 10/08/2026 : un M30 étiqueté « DISTRIBUTION
+  potentielle » contenait un spring à 4313,47 et son prix venait de franchir
+  le creek — la séquence exacte d'une re-accumulation, lue à l'envers.
 - **Un range que le prix a quitté ne donne pas de signal.** Le rapport annonçait
   simultanément « RANGE VALIDE » et « le range est CASSÉ ». Tant qu'aucune
   clôture ne confirme la cassure (SOS/SOW), la lecture directionnelle du range
@@ -80,6 +86,7 @@ Résultats sur 200 cas par mesure (code de sortie 0 si tout passe) :
 | Marche aléatoire | tendance déclarée | 84/200 | 24/200 |
 | Marche aléatoire | springs | 121/200 | 10/200 |
 | Marche aléatoire | upthrusts | 110/200 | 18/200 |
+| Range **après hausse** avec spring | classé re-accumulation | non géré | **179/200** |
 
 La ligne décisive est celle du **test** : 184/200 sur de vrais springs, 0/200
 sur du bruit. C'est ce contraste qui justifie l'écart de score entre un spring

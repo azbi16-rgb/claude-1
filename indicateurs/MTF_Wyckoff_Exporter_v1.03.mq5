@@ -145,6 +145,7 @@ double g_springLo[TF_COUNT], g_utHi[TF_COUNT];
 double g_atrTF[TF_COUNT], g_scTF[TF_COUNT];
 double g_swingLo[TF_COUNT], g_swingHi[TF_COUNT];
 bool   g_isRange[TF_COUNT], g_breaking[TF_COUNT];
+int    g_breakDir[TF_COUNT], g_springAge[TF_COUNT], g_utAge[TF_COUNT];
 bool   g_hasSpring[TF_COUNT], g_hasUT[TF_COUNT];
 bool   g_hasSpringTest[TF_COUNT], g_hasUTTest[TF_COUNT];
 bool   g_hasSOS[TF_COUNT], g_hasSOW[TF_COUNT];
@@ -606,11 +607,10 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    int stateCode; string state;
    if(isRange)
    {
+      // A priori seulement : il sera reexamine une fois les evenements connus.
       if(prevMove < -prevSigma)     { stateCode = 1; state = "ACCUMULATION potentielle (range valide apres baisse)"; }
       else if(prevMove > prevSigma) { stateCode = 2; state = "DISTRIBUTION potentielle (range valide apres hausse)"; }
       else                          { stateCode = 0; state = "RANGE valide / consolidation neutre"; }
-      if(rangeBreak > 0) state += " -- MAIS le prix est DEJA AU-DESSUS du creek : lecture suspendue";
-      if(rangeBreak < 0) state += " -- MAIS le prix est DEJA SOUS l'ice : lecture suspendue";
    }
    else if(zMove >= InpTrendZ)   { stateCode = 3; state = "MARKUP (tendance haussiere en cours)"; }
    else if(zMove <= -InpTrendZ)  { stateCode = 4; state = "MARKDOWN (tendance baissiere en cours)"; }
@@ -780,6 +780,27 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
                                 sowIdx, FormatAge(tf, sowIdx));
    if(events == "") events = "aucun evenement marquant recent";
 
+   // ----- Reconciliation : les EVENEMENTS priment sur l'anteriorite -----
+   // Le mouvement precedent n'est qu'un a priori. En Wyckoff, ce qui distingue
+   // une re-accumulation d'une distribution, ce ne sont pas les bougies d'avant
+   // le range, ce sont les evenements DEDANS : un spring au plancher signe une
+   // absorption, un upthrust au plafond signe une offre. Le rapport du 10/08
+   // 20:05 annoncait "DISTRIBUTION potentielle" sur un M30 qui contenait un
+   // spring a 4313.47 et dont le prix venait de franchir le creek : la
+   // sequence d'une re-accumulation, etiquetee a l'envers.
+   if(isRange && springIdx > 0 && utIdx < 0 && stateCode != 1)
+   {
+      stateCode = 1;
+      state = "RE-ACCUMULATION (SPRING dans le range : l'evenement prime sur le mouvement anterieur)";
+   }
+   else if(isRange && utIdx > 0 && springIdx < 0 && stateCode != 2)
+   {
+      stateCode = 2;
+      state = "RE-DISTRIBUTION (UPTHRUST dans le range : l'evenement prime sur le mouvement anterieur)";
+   }
+   if(rangeBreak > 0) state += " -- MAIS le prix est DEJA AU-DESSUS du creek : lecture suspendue";
+   if(rangeBreak < 0) state += " -- MAIS le prix est DEJA SOUS l'ice : lecture suspendue";
+
    // ----- Effort vs resultat (3 dernieres bougies) -----
    string effort = "normal";
    double effortScore = 0;
@@ -825,17 +846,39 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
       // confirmee par une cloture avec volume (SOS/SOW, phase D), ou elle ne
       // l'est pas et l'on n'a rien a dire. Pas de biais directionnel herite
       // d'un contexte que le prix vient de quitter.
+      // Une sortie non confirmee n'est pas une page blanche : si le range
+      // contient un evenement qui va DANS LE SENS de la sortie (spring puis
+      // franchissement du creek = jump across the creek), la sequence est
+      // coherente et vaut mieux qu'un zero. Elle reste inferieure a un SOS
+      // confirme, et un spring non teste sort encore 38 fois sur 200 sans
+      // cause reelle : d'ou +0.30 seulement, +0.60 si le spring est teste.
       if(rangeBreak > 0)
       {
-         if(sosIdx > 0){ phase = "phase D (SOS confirme : sortie haussiere du range)";               phaseScore = +1.20; }
-         else          { phase = "sortie haussiere NON CONFIRMEE (aucune cloture au-dela du creek "
-                                 "avec volume) : attendre le SOS ou le retour dans le range";        phaseScore =  0.00; }
+         if(sosIdx > 0)
+         { phase = "phase D (SOS confirme : sortie haussiere du range)"; phaseScore = +1.20; }
+         else if(springIdx > 0)
+         { phase = StringFormat("sortie haussiere NON CONFIRMEE, mais le range contient un SPRING%s : "
+                                "sequence d'accumulation coherente (jump across the creek) - "
+                                "confirmation = cloture au-dessus du creek avec volume",
+                    (springTestIdx > 0 ? " TESTE" : " non teste"));
+           phaseScore = (springTestIdx > 0 ? +0.60 : +0.30); }
+         else
+         { phase = "sortie haussiere NON CONFIRMEE (aucune cloture au-dela du creek "
+                   "avec volume) : attendre le SOS ou le retour dans le range"; phaseScore = 0.00; }
       }
       else
       {
-         if(sowIdx > 0){ phase = "phase D (SOW confirme : sortie baissiere du range)";               phaseScore = -1.20; }
-         else          { phase = "sortie baissiere NON CONFIRMEE (aucune cloture au-dela de l'ice "
-                                 "avec volume) : attendre le SOW ou le retour dans le range";        phaseScore =  0.00; }
+         if(sowIdx > 0)
+         { phase = "phase D (SOW confirme : sortie baissiere du range)"; phaseScore = -1.20; }
+         else if(utIdx > 0)
+         { phase = StringFormat("sortie baissiere NON CONFIRMEE, mais le range contient un UPTHRUST%s : "
+                                "sequence de distribution coherente - "
+                                "confirmation = cloture sous l'ice avec volume",
+                    (utTestIdx > 0 ? " TESTE" : " non teste"));
+           phaseScore = (utTestIdx > 0 ? -0.60 : -0.30); }
+         else
+         { phase = "sortie baissiere NON CONFIRMEE (aucune cloture au-dela de l'ice "
+                   "avec volume) : attendre le SOW ou le retour dans le range"; phaseScore = 0.00; }
       }
    }
    else if(stateCode == 1)          // ACCUMULATION
@@ -904,6 +947,9 @@ string AnalyzeWyckoff(int tfIndex, ENUM_TIMEFRAMES tf, string tfName, double &bi
    g_state[tfIndex]        = stateCode;
    g_isRange[tfIndex]      = isRange;
    g_breaking[tfIndex]     = (rangeBreak != 0);
+   g_breakDir[tfIndex]     = rangeBreak;
+   g_springAge[tfIndex]    = (springIdx > 0 ? springIdx : 0);
+   g_utAge[tfIndex]        = (utIdx > 0 ? utIdx : 0);
    g_trHi[tfIndex]         = trHi;
    g_trLo[tfIndex]         = trLo;
    g_scTF[tfIndex]         = sc;
@@ -1192,9 +1238,21 @@ string BuildWyckoffPlan(double price, double totalBias)
       if(g_breaking[k])
       {
          any = true;
-         s += StringFormat("RANGE %s EN RESOLUTION : le prix a quitte les bornes (%s / %s) sans cloture de confirmation.\n"
-                           "    Aucun setup tant que la cassure n'est pas tranchee : SOS/SOW la confirme, un retour dans le range l'annule.\n",
-                g_tfNames[k], DoubleToString(g_trLo[k],_Digits), DoubleToString(g_trHi[k],_Digits));
+         s += StringFormat("RANGE %s EN RESOLUTION (%s) : le prix a quitte les bornes (%s / %s) sans cloture de confirmation.\n",
+                g_tfNames[k], (g_breakDir[k] > 0 ? "par le HAUT" : "par le BAS"),
+                DoubleToString(g_trLo[k],_Digits), DoubleToString(g_trHi[k],_Digits));
+         if(g_breakDir[k] > 0 && g_hasSpring[k])
+            s += StringFormat("    Le range contient un SPRING a %s%s : sequence d'accumulation coherente.\n"
+                              "    Declencheur = cloture au-dessus de %s avec volume (SOS). Invalidation = retour sous %s.\n",
+                   DoubleToString(g_springLo[k],_Digits), (g_hasSpringTest[k] ? " TESTE" : " non teste"),
+                   DoubleToString(g_trHi[k],_Digits), DoubleToString(g_springLo[k],_Digits));
+         else if(g_breakDir[k] < 0 && g_hasUT[k])
+            s += StringFormat("    Le range contient un UPTHRUST a %s%s : sequence de distribution coherente.\n"
+                              "    Declencheur = cloture sous %s avec volume (SOW). Invalidation = retour au-dessus de %s.\n",
+                   DoubleToString(g_utHi[k],_Digits), (g_hasUTTest[k] ? " TESTE" : " non teste"),
+                   DoubleToString(g_trLo[k],_Digits), DoubleToString(g_utHi[k],_Digits));
+         else
+            s += "    Aucun setup tant que la cassure n'est pas tranchee : SOS/SOW la confirme, un retour dans le range l'annule.\n";
       }
    if(!any) s += "Aucun setup Wyckoff exploitable sur D1/H4/H1 pour le moment.\n";
 
@@ -1224,6 +1282,7 @@ void WriteAnalysis()
    for(int z = 0; z < TF_COUNT; z++)
    {
       g_state[z]=5; g_isRange[z]=false; g_breaking[z]=false;
+      g_breakDir[z]=0; g_springAge[z]=0; g_utAge[z]=0;
       g_trHi[z]=0; g_trLo[z]=0; g_springLo[z]=0; g_utHi[z]=0;
       g_atrTF[z]=0; g_scTF[z]=0; g_swingLo[z]=0; g_swingHi[z]=0;
       g_hasSpring[z]=false; g_hasUT[z]=false;
@@ -1326,6 +1385,34 @@ void WriteAnalysis()
    {
       body += "\n----- CONFLUENCE DES NIVEAUX (multi-TF) -----\n";
       body += BuildConfluence(price);
+   }
+
+   body += "\n----- EVENEMENTS DE RANGE (tous timeframes) -----\n";
+   {
+      string evLines = "";
+      for(int k = 0; k < TF_COUNT; k++)
+      {
+         if(!g_isRange[k]) continue;
+         if(g_hasSpring[k])
+            evLines += StringFormat("  %-4s SPRING a %s (%s)%s | range %s / %s | %s\n",
+                 g_tfNames[k], DoubleToString(g_springLo[k],_Digits),
+                 FormatAge(g_tfs[k], g_springAge[k]),
+                 (g_hasSpringTest[k] ? " + TEST CONFIRME" : " non teste"),
+                 DoubleToString(g_trLo[k],_Digits), DoubleToString(g_trHi[k],_Digits),
+                 (g_breakDir[k] > 0 ? "prix DEJA au-dessus du creek : sequence d'accumulation coherente"
+                 : (g_breakDir[k] < 0 ? "prix sous l'ice : spring invalide" : "prix dans le range")));
+         if(g_hasUT[k])
+            evLines += StringFormat("  %-4s UPTHRUST a %s (%s)%s | range %s / %s | %s\n",
+                 g_tfNames[k], DoubleToString(g_utHi[k],_Digits),
+                 FormatAge(g_tfs[k], g_utAge[k]),
+                 (g_hasUTTest[k] ? " + TEST CONFIRME" : " non teste"),
+                 DoubleToString(g_trLo[k],_Digits), DoubleToString(g_trHi[k],_Digits),
+                 (g_breakDir[k] < 0 ? "prix DEJA sous l'ice : sequence de distribution coherente"
+                 : (g_breakDir[k] > 0 ? "prix au-dessus du creek : upthrust invalide" : "prix dans le range")));
+         if(g_hasSOS[k]) evLines += StringFormat("  %-4s SOS confirme (cassure du creek %s avec volume)\n", g_tfNames[k], DoubleToString(g_trHi[k],_Digits));
+         if(g_hasSOW[k]) evLines += StringFormat("  %-4s SOW confirme (cassure de l'ice %s avec volume)\n", g_tfNames[k], DoubleToString(g_trLo[k],_Digits));
+      }
+      body += (evLines != "" ? evLines : "  Aucun evenement de range detecte (aucun range valide, ou range sans evenement).\n");
    }
 
    if(InpAddTradePlan)
