@@ -15,12 +15,14 @@ La langue du dépôt est le **français**, y compris les messages de commit.
 | `scripts/install-ia-locale.ps1` | Installation automatisée sous Windows |
 | `scripts/lib/Select-LocalModel.ps1` | Règle VRAM → modèle, isolée pour être testable |
 | `scripts/tests/run-tests.ps1` | Tests : syntaxe des scripts + logique de choix |
+| `indicateurs/` | Indicateur MT5 Wyckoff — **indépendant du reste du dépôt** |
 
 ## Commandes
 
 ```bash
 npm run lint    # linter Markdown (markdownlint-cli2)
 npm test        # tests PowerShell
+python3 indicateurs/validation/valider-detection.py   # banc Wyckoff
 ```
 
 Les tests tournent sous **PowerShell 7 pour Linux**, installé par le hook
@@ -60,3 +62,27 @@ correspondants.
 - **Pas d'accents dans les fichiers `.ps1`** : ils sont exécutés par
   `powershell.exe` 5.1 sous Windows, dont l'encodage par défaut n'est pas UTF-8.
   Les accents sont en revanche bienvenus dans les fichiers Markdown.
+
+## Indicateur Wyckoff (`indicateurs/`)
+
+Ce dossier n'a rien à voir avec l'IA locale : il héberge un indicateur MT5 qui
+exporte une analyse Wyckoff multi-timeframe. Règles propres à ce dossier :
+
+**Aucun événement Wyckoff hors d'un range validé.** Spring, upthrust, SOS et
+SOW n'existent que dans un trading range. Le range est validé par trois
+critères explicites (largeur bornée en ATR, touches distinctes de chaque borne,
+déplacement net faible devant la largeur) — jamais déduit de l'absence de
+mouvement. Hors range validé et hors tendance nette, l'état est `INDETERMINE`
+et le score vaut 0.
+
+**Les bornes du range sont robustes.** L'ice et le creek écartent les bougies
+les plus extrêmes. Sinon le spring, qui perce l'ice par définition, déplace la
+borne et invalide le range qu'il est censé confirmer.
+
+**Un seuil se justifie par une mesure.** Les valeurs du fichier `.mq5` viennent
+du banc `indicateurs/validation/valider-detection.py`. Modifier un seuil
+implique de relancer le banc et de mettre à jour les chiffres cités dans les
+commentaires du code. Le banc sort en code 1 si une assertion tombe.
+
+**Pas d'accents dans les `.mq5`** : ils sont compilés par MetaEditor sous
+Windows, même contrainte que les `.ps1`.

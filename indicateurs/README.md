@@ -1,0 +1,88 @@
+# Indicateurs MetaTrader 5
+
+Ce dossier est indépendant du guide d'installation d'IA locale qui occupe le
+reste du dépôt. Il héberge l'indicateur MT5 qui produit le rapport Wyckoff
+destiné à être relu par Claude.
+
+| Fichier | Rôle |
+| --- | --- |
+| `MTF_Wyckoff_Exporter_v1.03.mq5` | Analyse Wyckoff multi-timeframe (MN1 → M1), export TXT |
+| `validation/valider-detection.py` | Banc de validation de la détection (v1.02 vs v1.03) |
+
+## Installation
+
+1. Copier le `.mq5` dans `MQL5/Indicators/`
+2. MetaEditor → Compiler (F7)
+3. Glisser l'indicateur sur le graphique du symbole voulu
+4. Le rapport est écrit dans `MQL5/Files/Wyckoff_Analysis.txt`
+
+## Pourquoi une v1.03
+
+La v1.02 fonctionnait, mais pas selon Wyckoff. Sous l'étiquette Wyckoff elle
+appliquait en réalité un suivi de tendance, et ses détecteurs d'événements se
+déclenchaient sur du bruit. Le rapport du 10/08/2026 sur XAUUSD en donnait la
+preuve : sept timeframes sur neuf annonçaient un upthrust *simultanément*, et
+le H1 était noté haussier alors qu'il cumulait un Buying Climax, un upthrust et
+une offre dominante à 99 % du range — la définition même d'un avertissement de
+distribution.
+
+Les sept corrections apportées sont détaillées en tête du fichier `.mq5`. Les
+plus structurantes :
+
+- **Le trading range est validé, plus déduit.** La v1.02 déclarait « range »
+  dès que le déplacement net sur 60 bougies restait sous 3 × ATR(14) : le
+  résultat dépendait de `InpRangeWindow`, pas du marché. La v1.03 exige une
+  largeur bornée en ATR, au moins deux touches *distinctes* de chaque borne, et
+  un déplacement net faible devant la largeur. La tendance n'est déclarée que
+  si le déplacement net dépasse un seuil *z* face à la volatilité **réalisée**
+  de la même fenêtre. Sinon l'état est `INDETERMINE` et le score vaut 0 :
+  l'outil dit qu'il ne sait pas.
+- **L'ice et le creek sont des bornes robustes.** Un spring perce l'ice par
+  définition. Si la borne est l'extrême brut de la fenêtre, le spring la
+  déplace, elle n'est plus touchée qu'une fois et le range s'auto-invalide.
+- **Les événements de range n'existent que dans un range.** Spring, upthrust,
+  SOS et SOW ne sont plus cherchés en markup/markdown. Les climax restent
+  détectés partout : ce sont eux qui arrêtent une tendance.
+- **Le test fait la différence.** Un spring non testé passe en surveillance,
+  pas en signal. C'est la seule mesure qui sépare proprement le vrai du faux.
+
+## Banc de validation
+
+Un code qui compile ne prouve pas qu'un détecteur détecte la bonne chose. Le
+banc porte la logique des deux versions en Python et les confronte à des
+marchés dont on connaît la réponse.
+
+```bash
+python3 indicateurs/validation/valider-detection.py
+```
+
+Résultats sur 200 cas par mesure (code de sortie 0 si tout passe) :
+
+| Marché de référence | Mesure | v1.02 | v1.03 |
+| --- | --- | --- | --- |
+| Tendance haussière pure | upthrusts détectés | **189/200** | **0/200** |
+| Range avec un vrai spring | spring détecté | 199/200 | 188/200 |
+| Range avec un vrai spring | test confirmé | non cherché | **184/200** |
+| Même range sans spring | faux springs | **125/200** | 38/200 |
+| Même range sans spring | faux tests confirmés | non cherché | **0/200** |
+| Marche aléatoire | tendance déclarée | 84/200 | 24/200 |
+| Marche aléatoire | springs | 121/200 | 5/200 |
+
+La ligne décisive est celle du **test** : 184/200 sur de vrais springs, 0/200
+sur du bruit. C'est ce contraste qui justifie l'écart de score entre un spring
+testé (+1.50) et un spring non testé (+0.60), et le fait qu'un spring non testé
+ne déclenche aucune entrée.
+
+Modifier un seuil du `.mq5` implique de relancer ce banc et de mettre à jour
+les chiffres cités dans les commentaires du code.
+
+## Limites assumées
+
+- Le **tick volume** de MT5 n'est pas du volume échangé. Fiable en tendance,
+  à relativiser le week-end et sur les séances écourtées (celles-ci sont
+  désormais écartées du calcul de la moyenne).
+- Le *measured move* projette la largeur du range. Le vrai comptage Wyckoff se
+  fait en point & figure, hors de portée d'un indicateur en bougies.
+- Les marchés de référence du banc sont synthétiques. Ils prouvent qu'un
+  détecteur ne se déclenche pas sur du bruit et se déclenche sur une structure
+  connue ; ils ne remplacent pas un backtest sur données réelles.
