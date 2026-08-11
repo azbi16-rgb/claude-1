@@ -254,9 +254,11 @@ Zone   g_bearPOI[TFCOUNT];
 double g_confLvl[];
 string g_confTag[];
 
-//--- Echelle de cibles (liquidite opposee, alimentee par les TF du plan)
-double g_tgtUpLvl[];  string g_tgtUpTag[];  bool g_tgtUpTaken[];
-double g_tgtDnLvl[];  string g_tgtDnTag[];  bool g_tgtDnTaken[];
+//--- Echelle de cibles (liquidite opposee, alimentee par les TF du plan).
+//    Chaque cible porte la CLASSE de l'echelle qui la produit : un plan ne
+//    vise pas plus petit que lui.
+double g_tgtUpLvl[];  string g_tgtUpTag[];  bool g_tgtUpTaken[];  int g_tgtUpCls[];
+double g_tgtDnLvl[];  string g_tgtDnTag[];  bool g_tgtDnTaken[];  int g_tgtDnCls[];
 
 //--- Divers
 string g_alerts   = "";
@@ -705,14 +707,18 @@ string BuildClassTrends()
       for(int k = 0; k < TFCOUNT; k++)
       {
          if(ClassOfIdx(k) != c) continue;
-         detail += StringFormat("%s=%s ", g_tfNames[k],
+         if(detail != "") detail += "  ";
+         detail += StringFormat("%s=%s", g_tfNames[k],
                      (!g_tf[k].ok ? "ecarte" :
                        (g_tf[k].trend > 0 ? "haussier" : (g_tf[k].trend < 0 ? "baissier" : "indetermine"))));
       }
-      s += StringFormat("  %-6s (%-16s) : %-12s [%d haussier(s), %d baissier(s), %d indetermine(s)]%s\n",
-             ClassName(c), tfs, TrendWord(g_clsTrend[c]), nb, ns, nf,
+      //--- le remplissage se fait sur le libelle ENTIER, parenthese comprise :
+      //    padder l'interieur laissait des espaces avant la parenthese fermante.
+      string lab = StringFormat("%s (%s)", ClassName(c), tfs);
+      s += StringFormat("  %-25s : %-12s [%d haussier(s), %d baissier(s), %d indetermine(s)]%s\n",
+             lab, TrendWord(g_clsTrend[c]), nb, ns, nf,
              (g_clsTrend[c] == 0 && nb > 0 && ns > 0 ? "  -> CONFLIT INTERNE : la classe ne donne aucun biais" : ""));
-      s += "           " + detail + "\n";
+      s += "    " + detail + "\n";
    }
    s += "Lecture : un plan se prend dans le sens de la classe AU-DESSUS de la sienne. Un plan MEDIUM (H4)\n";
    s += "contre la classe MAJOR est une contre-tendance : la porte P1 le dira, et le R:R doit le payer.\n";
@@ -1125,24 +1131,38 @@ string DrawState(double lvl, bool above, double price, ENUM_TIMEFRAMES tf)
    return("-> SSL en dessous (non prise)");
 }
 
-void PushTgtUp(double lvl, string tag, bool taken)
+void PushTgtUp(double lvl, string tag, bool taken, int cls)
 {
    if(lvl <= 0) return;
    if(TouchedToday(lvl, true)) taken = true;
-   for(int i = 0; i < ArraySize(g_tgtUpLvl); i++) if(MathAbs(g_tgtUpLvl[i]-lvl) < _Point) return;
+   //--- doublon : on garde la classe la PLUS FORTE (indice le plus bas), sinon
+   //    l'ordre d'insertion decide seul du poids d'un niveau partage.
+   for(int i = 0; i < ArraySize(g_tgtUpLvl); i++)
+      if(MathAbs(g_tgtUpLvl[i]-lvl) < _Point)
+      {
+         if(cls < g_tgtUpCls[i]){ g_tgtUpCls[i] = cls; g_tgtUpTag[i] = tag; }
+         return;
+      }
    int n = ArraySize(g_tgtUpLvl);
-   ArrayResize(g_tgtUpLvl, n+1); ArrayResize(g_tgtUpTag, n+1); ArrayResize(g_tgtUpTaken, n+1);
-   g_tgtUpLvl[n] = lvl; g_tgtUpTag[n] = tag; g_tgtUpTaken[n] = taken;
+   ArrayResize(g_tgtUpLvl, n+1); ArrayResize(g_tgtUpTag, n+1);
+   ArrayResize(g_tgtUpTaken, n+1); ArrayResize(g_tgtUpCls, n+1);
+   g_tgtUpLvl[n] = lvl; g_tgtUpTag[n] = tag; g_tgtUpTaken[n] = taken; g_tgtUpCls[n] = cls;
 }
 
-void PushTgtDn(double lvl, string tag, bool taken)
+void PushTgtDn(double lvl, string tag, bool taken, int cls)
 {
    if(lvl <= 0) return;
    if(TouchedToday(lvl, false)) taken = true;
-   for(int i = 0; i < ArraySize(g_tgtDnLvl); i++) if(MathAbs(g_tgtDnLvl[i]-lvl) < _Point) return;
+   for(int i = 0; i < ArraySize(g_tgtDnLvl); i++)
+      if(MathAbs(g_tgtDnLvl[i]-lvl) < _Point)
+      {
+         if(cls < g_tgtDnCls[i]){ g_tgtDnCls[i] = cls; g_tgtDnTag[i] = tag; }
+         return;
+      }
    int n = ArraySize(g_tgtDnLvl);
-   ArrayResize(g_tgtDnLvl, n+1); ArrayResize(g_tgtDnTag, n+1); ArrayResize(g_tgtDnTaken, n+1);
-   g_tgtDnLvl[n] = lvl; g_tgtDnTag[n] = tag; g_tgtDnTaken[n] = taken;
+   ArrayResize(g_tgtDnLvl, n+1); ArrayResize(g_tgtDnTag, n+1);
+   ArrayResize(g_tgtDnTaken, n+1); ArrayResize(g_tgtDnCls, n+1);
+   g_tgtDnLvl[n] = lvl; g_tgtDnTag[n] = tag; g_tgtDnTaken[n] = taken; g_tgtDnCls[n] = cls;
 }
 
 int CountTokens(string s)
@@ -1227,12 +1247,13 @@ string DailyContext(double price)
    double dH = iHigh(_Symbol, PERIOD_D1, 0),  dL = iLow(_Symbol, PERIOD_D1, 0);
    double wH = iHigh(_Symbol, PERIOD_W1, 0),  wL = iLow(_Symbol, PERIOD_W1, 0);
    double mH = iHigh(_Symbol, PERIOD_MN1, 0), mL = iLow(_Symbol, PERIOD_MN1, 0);
-   if(g_pdh > price) PushTgtUp(g_pdh, "PDH", (dH > g_pdh));
-   if(g_pwh > price) PushTgtUp(g_pwh, "PWH", (wH > g_pwh));
-   if(g_pmh > price) PushTgtUp(g_pmh, "PMH", (mH > g_pmh));
-   if(g_pdl > 0 && g_pdl < price) PushTgtDn(g_pdl, "PDL", (dL > 0 && dL < g_pdl));
-   if(g_pwl > 0 && g_pwl < price) PushTgtDn(g_pwl, "PWL", (wL > 0 && wL < g_pwl));
-   if(g_pml > 0 && g_pml < price) PushTgtDn(g_pml, "PML", (mL > 0 && mL < g_pml));
+   //--- PDH/PWH/PMH sont des extremes D1/W1/MN1 : classe MAJOR par construction
+   if(g_pdh > price) PushTgtUp(g_pdh, "PDH", (dH > g_pdh), CLS_MAJOR);
+   if(g_pwh > price) PushTgtUp(g_pwh, "PWH", (wH > g_pwh), CLS_MAJOR);
+   if(g_pmh > price) PushTgtUp(g_pmh, "PMH", (mH > g_pmh), CLS_MAJOR);
+   if(g_pdl > 0 && g_pdl < price) PushTgtDn(g_pdl, "PDL", (dL > 0 && dL < g_pdl), CLS_MAJOR);
+   if(g_pwl > 0 && g_pwl < price) PushTgtDn(g_pwl, "PWL", (wL > 0 && wL < g_pwl), CLS_MAJOR);
+   if(g_pml > 0 && g_pml < price) PushTgtDn(g_pml, "PML", (mL > 0 && mL < g_pml), CLS_MAJOR);
    s += "\n";
    return(s);
 }
@@ -1417,15 +1438,20 @@ string AnalyzeSMC(int k, ENUM_TIMEFRAMES tf, string tfName, double refPrice)
    //    aucune liquidite opposee a sa mesure et retombait sur des cibles D1.
    if(k >= IDX_MN1 && k <= IDX_H1)
    {
-      string wc = TFWeightClass(tf);
-      if(weakHi > 0) PushTgtUp(weakHi, "haut FAIBLE "+tfName+" ["+wc+"]", weakHiSwept);
-      if(weakLo > 0) PushTgtDn(weakLo, "bas FAIBLE "+tfName+" ["+wc+"]", weakLoSwept);
-      if(ehCnt >= 2) PushTgtUp(ehLvl, StringFormat("EQH x%d %s [%s]", ehCnt, tfName, LiqWeight(ehCnt)), ehTaken);
-      if(elCnt >= 2) PushTgtDn(elLvl, StringFormat("EQL x%d %s [%s]", elCnt, tfName, LiqWeight(elCnt)), elTaken);
+      string wc  = TFWeightClass(tf);
+      int    cls = ClassOfIdx(k);
+      //--- deux poids distincts cohabitent et se lisaient dans le meme crochet :
+      //    la CLASSE DU TF (echelle) et le POIDS DE L'AMAS (nombre de swings
+      //    egaux). "EQH x2 D1 [MEDIUM]" laissait croire que le D1 etait MEDIUM.
+      //    Ils sont desormais nommes chacun par ce qu'ils sont.
+      if(weakHi > 0) PushTgtUp(weakHi, "haut FAIBLE "+tfName+" [TF "+wc+"]", weakHiSwept, cls);
+      if(weakLo > 0) PushTgtDn(weakLo, "bas FAIBLE "+tfName+" [TF "+wc+"]", weakLoSwept, cls);
+      if(ehCnt >= 2) PushTgtUp(ehLvl, StringFormat("EQH x%d %s [TF %s, amas %s]", ehCnt, tfName, wc, LiqWeight(ehCnt)), ehTaken, cls);
+      if(elCnt >= 2) PushTgtDn(elLvl, StringFormat("EQL x%d %s [TF %s, amas %s]", elCnt, tfName, wc, LiqWeight(elCnt)), elTaken, cls);
       if(!expansion)
       {
-         PushTgtUp(rHi, "borne haute du range "+tfName, rHiSwept);
-         PushTgtDn(rLo, "borne basse du range "+tfName, rLoSwept);
+         PushTgtUp(rHi, "borne haute du range "+tfName+" [TF "+wc+"]", rHiSwept, cls);
+         PushTgtDn(rLo, "borne basse du range "+tfName+" [TF "+wc+"]", rLoSwept, cls);
       }
    }
 
@@ -1710,18 +1736,19 @@ string BuildPlanFor(int dir, int tfSel, int biasTF, int c1, int c2,
       capTF = g_tfNames[biasTF];
    }
 
-   double lv[]; string tg[]; bool tk[];
+   double lv[]; string tg[]; bool tk[]; int cl[];
    int src = (dir > 0) ? ArraySize(g_tgtUpLvl) : ArraySize(g_tgtDnLvl);
    for(int i = 0; i < src; i++)
    {
       double v = (dir > 0) ? g_tgtUpLvl[i]   : g_tgtDnLvl[i];
       string t = (dir > 0) ? g_tgtUpTag[i]   : g_tgtDnTag[i];
       bool   q = (dir > 0) ? g_tgtUpTaken[i] : g_tgtDnTaken[i];
+      int    c = (dir > 0) ? g_tgtUpCls[i]   : g_tgtDnCls[i];
       if(dir > 0 && v <= entryEff) continue;
       if(dir < 0 && v >= entryEff) continue;
       if(cap > 0 && ((dir > 0 && v > cap) || (dir < 0 && v < cap))){ nCapped++; continue; }
-      int n = ArraySize(lv); ArrayResize(lv,n+1); ArrayResize(tg,n+1); ArrayResize(tk,n+1);
-      lv[n] = v; tg[n] = t; tk[n] = q;
+      int n = ArraySize(lv); ArrayResize(lv,n+1); ArrayResize(tg,n+1); ArrayResize(tk,n+1); ArrayResize(cl,n+1);
+      lv[n] = v; tg[n] = t; tk[n] = q; cl[n] = c;
    }
    int nl = ArraySize(lv);
    for(int a = 0; a < nl-1; a++)
@@ -1733,28 +1760,40 @@ string BuildPlanFor(int dir, int tfSel, int biasTF, int c1, int c2,
             double t1 = lv[a]; lv[a] = lv[b]; lv[b] = t1;
             string t2 = tg[a]; tg[a] = tg[b]; tg[b] = t2;
             bool   t3 = tk[a]; tk[a] = tk[b]; tk[b] = t3;
+            int    t4 = cl[a]; cl[a] = cl[b]; cl[b] = t4;
          }
       }
 
    double minSpace = MathMax(atrTF, 0.8*risk);      // protocole 9.3
-   //--- passe 1 : liquidite INTACTE seulement (une liquidite deja prise n'est
-   //    plus un aimant, protocole 4). Passe 2 en repli si rien d'intact.
+   //--- Filtrage par CLASSE : un plan ne vise pas une liquidite plus petite que
+   //    lui. Sans ce filtre, l'echelle de cibles etant un pot commun trie par
+   //    proximite, les plans MN1, W1 et D1 prenaient tous les trois le MEME TP1
+   //    - un haut FAIBLE H4. Un plan mensuel qui sort sur une liquidite de
+   //    quatre heures n'est pas un plan mensuel.
+   //    Passe de classe 0 : classe du plan ou plus forte. Passe 1 : tout, en
+   //    repli declare.
+   //    Passe de liquidite 0 : INTACTE seulement (une liquidite deja prise
+   //    n'est plus un aimant, protocole 4). Passe 1 : repli declare.
+   int planCls = ClassOfIdx(tfSel);
    double tp[3]; string tpt[3]; int ntp = 0; double lastTP = entryEff;
-   bool spentFallback = false;
-   for(int pass = 0; pass < 2 && ntp == 0; pass++)
-   {
-      lastTP = entryEff; ntp = 0;
-      for(int i = 0; i < nl && ntp < 3; i++)
+   bool spentFallback = false, clsFallback = false;
+   for(int clsPass = 0; clsPass < 2 && ntp == 0; clsPass++)
+      for(int pass = 0; pass < 2 && ntp == 0; pass++)
       {
-         if(pass == 0 && tk[i]) continue;
-         double dEntry = MathAbs(lv[i] - entryEff);
-         if(dEntry < 0.9*risk) continue;                             // cible trop proche
-         if(ntp > 0 && MathAbs(lv[i] - lastTP) < minSpace) continue; // espacement insuffisant
-         tp[ntp] = lv[i]; tpt[ntp] = tg[i] + (tk[i] ? " - DEJA PRISE, ce n'est plus un aimant" : "");
-         lastTP = lv[i]; ntp++;
+         lastTP = entryEff; ntp = 0;
+         for(int i = 0; i < nl && ntp < 3; i++)
+         {
+            if(clsPass == 0 && cl[i] > planCls) continue;               // cible trop petite
+            if(pass == 0 && tk[i]) continue;
+            double dEntry = MathAbs(lv[i] - entryEff);
+            if(dEntry < 0.9*risk) continue;                             // cible trop proche
+            if(ntp > 0 && MathAbs(lv[i] - lastTP) < minSpace) continue; // espacement insuffisant
+            tp[ntp] = lv[i]; tpt[ntp] = tg[i] + (tk[i] ? " - DEJA PRISE, ce n'est plus un aimant" : "");
+            lastTP = lv[i]; ntp++;
+         }
+         if(ntp > 0 && pass     == 1) spentFallback = true;
+         if(ntp > 0 && clsPass  == 1) clsFallback   = true;
       }
-      if(ntp > 0 && pass == 1) spentFallback = true;
-   }
 
    //--- taille
    double riskReal; string vsrc, warn;
@@ -1789,6 +1828,9 @@ string BuildPlanFor(int dir, int tfSel, int biasTF, int c1, int c2,
       s += "Cibles          : aucune liquidite opposee a plus de 0.9 x risque -> R:R non defendable, plan a laisser de cote.\n";
    if(spentFallback)
       s += "  ATTENTION : aucune liquidite INTACTE exploitable dans ce sens ; les cibles ci-dessous ont deja ete prises.\n";
+   if(clsFallback)
+      s += StringFormat("  ATTENTION : aucune liquidite de classe %s ou superieure a portee ; les cibles ci-dessous appartiennent a une echelle PLUS PETITE que le plan - la sortie sera atteinte bien avant que l'echelle %s n'ait rendu son mouvement.\n",
+             ClassName(planCls), g_tfNames[tfSel]);
    if(nCapped > 0)
       s += StringFormat("  Note : %d cible(s) au-dela du %s FORT %s (%s) ecartee(s) - les atteindre supposerait un retournement de la structure %s.\n",
              nCapped, (dir > 0 ? "haut" : "bas"), capTF, P(cap), capTF);
@@ -1924,7 +1966,9 @@ void WriteAnalysis()
    //--- remise a zero
    ArrayResize(g_confLvl,0);  ArrayResize(g_confTag,0);
    ArrayResize(g_tgtUpLvl,0); ArrayResize(g_tgtUpTag,0);
+   ArrayResize(g_tgtUpTaken,0); ArrayResize(g_tgtUpCls,0);
    ArrayResize(g_tgtDnLvl,0); ArrayResize(g_tgtDnTag,0);
+   ArrayResize(g_tgtDnTaken,0); ArrayResize(g_tgtDnCls,0);
    g_alerts = "";
    g_pdh=0; g_pdl=0; g_pwh=0; g_pwl=0; g_pmh=0; g_pml=0;
    for(int z = 0; z < TFCOUNT; z++){ ResetZone(g_bullPOI[z]); ResetZone(g_bearPOI[z]); g_tf[z].ok = false; }
