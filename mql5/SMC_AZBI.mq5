@@ -93,6 +93,22 @@ input double  InpOBMinScore     = 0.75;  // Score OB exploitable
 input int     InpSweepLookback  = 12;    // Bougies scannees pour les sweeps recents
 //--- P7 : plan chiffre
 input double  InpSLBufferATR    = 0.15;  // Tampon SL (x ATR du TF du POI)
+//--- Distance MINIMALE entree->SL, en ATR du TF du plan. Le tampon seul ne
+//    suffit pas : un FVG de 7 pips sur D1 + 0.15 ATR donnait un stop de 13
+//    pips pour un ATR journalier de 48 - soit 0.27 bougie moyenne. Le stop
+//    sautait sur la premiere bougie et gonflait le R:R affiche (16:1) sans
+//    rien dire du setup. Un plan doit survivre a une bougie moyenne de SON
+//    echelle : c'est la seule justification de ce plancher.
+input double  InpSLMinATR       = 1.0;   // Distance SL minimale (x ATR du TF du plan)
+//--- Plafond de l'ancrage STRUCTUREL. Le dernier swing non casse qui protege
+//    une zone peut se trouver tres loin quand le TF compte peu de swings
+//    (EURUSD D1 : 18 swings, le haut non casse le plus proche du POI de vente
+//    etait a 100 pips au-dessus). Au-dela de ce plafond, l'ancrage n'est plus
+//    un stop, c'est un autre trade : on retombe sur le bord du POI + plancher.
+input double  InpSLMaxATR       = 2.0;   // Ancrage structurel maximal (x ATR du TF du plan)
+//--- Largeur minimale d'un POI, en multiples de spread. On ne peut pas entrer
+//    "au milieu" d'une zone plus fine que le cout d'entree.
+input double  InpPOIMinSpread   = 2.0;   // Largeur POI minimale (x spread)
 input double  InpRiskPercent    = 1.0;   // Risque par trade (%)
 input double  InpMinRR          = 2.0;   // R:R plancher (apres spread)
 input double  InpDayLossMax     = 3.0;   // Perte journaliere max en % (9.5) = plafond du risque reel
@@ -239,6 +255,11 @@ struct TFInfo
    double swHi, swLo;       // derniers swings structurels non casses
    double weakHi, weakLo;   // extremes FAIBLES les plus proches (cibles)
    double strongHi, strongLo;
+   //--- extremes structurels PROTECTEURS du POI : dernier bas non casse
+   //    sous le POI d'achat, dernier haut non casse au-dessus du POI de
+   //    vente. C'est l'ancrage structurel du stop (protocole 9.2) : le SL
+   //    se place au-dela de CE point, pas au bord de la zone.
+   double protLo, protHi;
    double eqhLvl, eqlLvl;
    int    eqhCnt, eqlCnt;
    string sweeps;
@@ -254,11 +275,14 @@ Zone   g_bearPOI[TFCOUNT];
 double g_confLvl[];
 string g_confTag[];
 
-//--- Echelle de cibles (liquidite opposee, alimentee par les TF du plan).
-//    Chaque cible porte la CLASSE de l'echelle qui la produit : un plan ne
-//    vise pas plus petit que lui.
-double g_tgtUpLvl[];  string g_tgtUpTag[];  bool g_tgtUpTaken[];  int g_tgtUpCls[];
-double g_tgtDnLvl[];  string g_tgtDnTag[];  bool g_tgtDnTaken[];  int g_tgtDnCls[];
+//--- Echelle de cibles (liquidite opposee). Chaque cible porte l'INDEX du
+//    timeframe qui la produit, pas seulement sa classe : filtrer par classe
+//    laissait un plan MN1 viser un PDH, puisque MN1, W1 et D1 partagent la
+//    classe MAJOR. Sur EURUSD les QUATRE plans d'achat visaient le meme PDH.
+//    Le rang de timeframe est la bonne granularite : un plan sur l'echelle k
+//    ne vise que des cibles d'echelle k ou superieure (index <= k).
+double g_tgtUpLvl[];  string g_tgtUpTag[];  bool g_tgtUpTaken[];  int g_tgtUpTf[];
+double g_tgtDnLvl[];  string g_tgtDnTag[];  bool g_tgtDnTaken[];  int g_tgtDnTf[];
 
 //--- Divers
 string g_alerts   = "";
@@ -1131,38 +1155,38 @@ string DrawState(double lvl, bool above, double price, ENUM_TIMEFRAMES tf)
    return("-> SSL en dessous (non prise)");
 }
 
-void PushTgtUp(double lvl, string tag, bool taken, int cls)
+void PushTgtUp(double lvl, string tag, bool taken, int tfIdx)
 {
    if(lvl <= 0) return;
    if(TouchedToday(lvl, true)) taken = true;
-   //--- doublon : on garde la classe la PLUS FORTE (indice le plus bas), sinon
+   //--- doublon : on garde l'echelle la PLUS GRANDE (index le plus bas), sinon
    //    l'ordre d'insertion decide seul du poids d'un niveau partage.
    for(int i = 0; i < ArraySize(g_tgtUpLvl); i++)
       if(MathAbs(g_tgtUpLvl[i]-lvl) < _Point)
       {
-         if(cls < g_tgtUpCls[i]){ g_tgtUpCls[i] = cls; g_tgtUpTag[i] = tag; }
+         if(tfIdx < g_tgtUpTf[i]){ g_tgtUpTf[i] = tfIdx; g_tgtUpTag[i] = tag; }
          return;
       }
    int n = ArraySize(g_tgtUpLvl);
    ArrayResize(g_tgtUpLvl, n+1); ArrayResize(g_tgtUpTag, n+1);
-   ArrayResize(g_tgtUpTaken, n+1); ArrayResize(g_tgtUpCls, n+1);
-   g_tgtUpLvl[n] = lvl; g_tgtUpTag[n] = tag; g_tgtUpTaken[n] = taken; g_tgtUpCls[n] = cls;
+   ArrayResize(g_tgtUpTaken, n+1); ArrayResize(g_tgtUpTf, n+1);
+   g_tgtUpLvl[n] = lvl; g_tgtUpTag[n] = tag; g_tgtUpTaken[n] = taken; g_tgtUpTf[n] = tfIdx;
 }
 
-void PushTgtDn(double lvl, string tag, bool taken, int cls)
+void PushTgtDn(double lvl, string tag, bool taken, int tfIdx)
 {
    if(lvl <= 0) return;
    if(TouchedToday(lvl, false)) taken = true;
    for(int i = 0; i < ArraySize(g_tgtDnLvl); i++)
       if(MathAbs(g_tgtDnLvl[i]-lvl) < _Point)
       {
-         if(cls < g_tgtDnCls[i]){ g_tgtDnCls[i] = cls; g_tgtDnTag[i] = tag; }
+         if(tfIdx < g_tgtDnTf[i]){ g_tgtDnTf[i] = tfIdx; g_tgtDnTag[i] = tag; }
          return;
       }
    int n = ArraySize(g_tgtDnLvl);
    ArrayResize(g_tgtDnLvl, n+1); ArrayResize(g_tgtDnTag, n+1);
-   ArrayResize(g_tgtDnTaken, n+1); ArrayResize(g_tgtDnCls, n+1);
-   g_tgtDnLvl[n] = lvl; g_tgtDnTag[n] = tag; g_tgtDnTaken[n] = taken; g_tgtDnCls[n] = cls;
+   ArrayResize(g_tgtDnTaken, n+1); ArrayResize(g_tgtDnTf, n+1);
+   g_tgtDnLvl[n] = lvl; g_tgtDnTag[n] = tag; g_tgtDnTaken[n] = taken; g_tgtDnTf[n] = tfIdx;
 }
 
 int CountTokens(string s)
@@ -1247,13 +1271,15 @@ string DailyContext(double price)
    double dH = iHigh(_Symbol, PERIOD_D1, 0),  dL = iLow(_Symbol, PERIOD_D1, 0);
    double wH = iHigh(_Symbol, PERIOD_W1, 0),  wL = iLow(_Symbol, PERIOD_W1, 0);
    double mH = iHigh(_Symbol, PERIOD_MN1, 0), mL = iLow(_Symbol, PERIOD_MN1, 0);
-   //--- PDH/PWH/PMH sont des extremes D1/W1/MN1 : classe MAJOR par construction
-   if(g_pdh > price) PushTgtUp(g_pdh, "PDH", (dH > g_pdh), CLS_MAJOR);
-   if(g_pwh > price) PushTgtUp(g_pwh, "PWH", (wH > g_pwh), CLS_MAJOR);
-   if(g_pmh > price) PushTgtUp(g_pmh, "PMH", (mH > g_pmh), CLS_MAJOR);
-   if(g_pdl > 0 && g_pdl < price) PushTgtDn(g_pdl, "PDL", (dL > 0 && dL < g_pdl), CLS_MAJOR);
-   if(g_pwl > 0 && g_pwl < price) PushTgtDn(g_pwl, "PWL", (wL > 0 && wL < g_pwl), CLS_MAJOR);
-   if(g_pml > 0 && g_pml < price) PushTgtDn(g_pml, "PML", (mL > 0 && mL < g_pml), CLS_MAJOR);
+   //--- PDH/PDL sont des extremes D1, PWH/PWL des extremes W1, PMH/PML des
+   //    extremes MN1. Les ranger tous trois en "MAJOR" revenait a offrir le
+   //    haut d'HIER comme premiere cible d'un plan MENSUEL.
+   if(g_pdh > price) PushTgtUp(g_pdh, "PDH", (dH > g_pdh), IDX_D1);
+   if(g_pwh > price) PushTgtUp(g_pwh, "PWH", (wH > g_pwh), IDX_W1);
+   if(g_pmh > price) PushTgtUp(g_pmh, "PMH", (mH > g_pmh), IDX_MN1);
+   if(g_pdl > 0 && g_pdl < price) PushTgtDn(g_pdl, "PDL", (dL > 0 && dL < g_pdl), IDX_D1);
+   if(g_pwl > 0 && g_pwl < price) PushTgtDn(g_pwl, "PWL", (wL > 0 && wL < g_pwl), IDX_W1);
+   if(g_pml > 0 && g_pml < price) PushTgtDn(g_pml, "PML", (mL > 0 && mL < g_pml), IDX_MN1);
    s += "\n";
    return(s);
 }
@@ -1400,6 +1426,21 @@ string AnalyzeSMC(int k, ENUM_TIMEFRAMES tf, string tfName, double refPrice)
       }
    }
 
+   //--- extremes PROTECTEURS du POI : le stop d'un achat se pose sous le
+   //    dernier bas structurel non casse situe SOUS la zone, pas au bord de
+   //    la zone. Un FVG etroit ne protege rien par lui-meme ; c'est le swing
+   //    qui l'a produit qui tient le niveau (protocole 9.2).
+   //    Calcules ici, seul endroit ou st[] et les POI coexistent.
+   double protLo = 0, protHi = 0;
+   for(int s = 0; s < nSt; s++)
+   {
+      if(st[s].broken) continue;
+      if(hasBull && !st[s].isHigh && st[s].price <= g_bullPOI[k].lo)
+         if(protLo == 0 || st[s].price > protLo) protLo = st[s].price;   // le plus proche sous le POI
+      if(hasBear && st[s].isHigh && st[s].price >= g_bearPOI[k].hi)
+         if(protHi == 0 || st[s].price < protHi) protHi = st[s].price;   // le plus proche au-dessus
+   }
+
    //--- memorisation
    g_tf[k].ok = true;             g_tf[k].bars = total;      g_tf[k].atr = atr;
    g_tf[k].sig = sig;             g_tf[k].nSwings = nSt;     g_tf[k].trend = trend;
@@ -1421,6 +1462,7 @@ string AnalyzeSMC(int k, ENUM_TIMEFRAMES tf, string tfName, double refPrice)
    g_tf[k].swHi = swHi;           g_tf[k].swLo = swLo;
    g_tf[k].weakHi = weakHi;       g_tf[k].weakLo = weakLo;
    g_tf[k].strongHi = strongHi;   g_tf[k].strongLo = strongLo;
+   g_tf[k].protLo = protLo;       g_tf[k].protHi = protHi;
    g_tf[k].eqhLvl = ehLvl;        g_tf[k].eqlLvl = elLvl;
    g_tf[k].eqhCnt = ehCnt;        g_tf[k].eqlCnt = elCnt;
    g_tf[k].sweeps = sweeps;
@@ -1439,7 +1481,7 @@ string AnalyzeSMC(int k, ENUM_TIMEFRAMES tf, string tfName, double refPrice)
    if(k >= IDX_MN1 && k <= IDX_H1)
    {
       string wc  = TFWeightClass(tf);
-      int    cls = ClassOfIdx(k);
+      int    cls = k;              // rang de timeframe : 0 = MN1 ... 8 = M1
       //--- deux poids distincts cohabitent et se lisaient dans le meme crochet :
       //    la CLASSE DU TF (echelle) et le POIDS DE L'AMAS (nombre de swings
       //    egaux). "EQH x2 D1 [MEDIUM]" laissait croire que le D1 etait MEDIUM.
@@ -1710,12 +1752,60 @@ string BuildPlanFor(int dir, int tfSel, int biasTF, int c1, int c2,
 
    double atrTF = g_tf[tfSel].atr;
 
-   //--- entree au CE, tampon protocolaire
-   double buffer = MathMax(InpSLBufferATR*atrTF, MathMax(3.0*spread, stopsLvl));
-   double entry  = z.ce;
-   double sl     = (dir > 0) ? z.lo - buffer : z.hi + buffer;
+   //=================== ENTREE ======================================
+   //--- Garde 1 : une zone plus fine que le cout d'entree n'est pas une zone.
+   //    Sur EURUSD le FVG H4 mesurait 1.8 pip pour un spread de 2.4 pips :
+   //    "entrer au milieu" n'y veut rien dire.
+   double poiW = z.hi - z.lo;
+   if(spread > 0 && poiW < InpPOIMinSpread*spread)
+      return(head + StringFormat("POI %s [%s ; %s] large de %s, soit moins de %.1f x le spread (%s) -> zone non exploitable, pas de plan. Entrer au CE d'une zone plus fine que le cout d'entree n'a pas de sens.\n\n",
+             PoiName(z.type), P(z.lo), P(z.hi), P(poiW), InpPOIMinSpread, P(spread)));
+
+   //--- Garde 2 : coherence POI / inducement. Si l'IDM du cote du trade n'est
+   //    pas encore pris ET se trouve AU-DELA du POI, le prix doit traverser la
+   //    zone pour aller le chercher : le POI sera mitige - donc mort - avant
+   //    que la porte P2 puisse s'ouvrir. Les deux ne peuvent pas etre vraies
+   //    ensemble. (EURUSD H4 : IDM achat 1.14550 SOUS un POI a 1.15261.)
+   double idmS      = (dir > 0) ? g_tf[tfSel].idmUp      : g_tf[tfSel].idmDn;
+   bool   idmSTaken = (dir > 0) ? g_tf[tfSel].idmUpTaken : g_tf[tfSel].idmDnTaken;
+   bool   idmBeyond = (idmS > 0 && !idmSTaken &&
+                      ((dir > 0 && idmS < z.lo) || (dir < 0 && idmS > z.hi)));
+
+   double entry    = z.ce;
    double entryEff = (dir > 0) ? entry + spread : entry - spread;   // achat a l'ask, vente au bid
+
+   //=================== STOP LOSS ===================================
+   //--- Ancrage STRUCTUREL : au-dela du dernier swing non casse qui protege
+   //    la zone, a defaut au-dela de la zone elle-meme.
+   double buffer = MathMax(InpSLBufferATR*atrTF, MathMax(3.0*spread, stopsLvl));
+   double anchor = (dir > 0) ? z.lo : z.hi;
+   string anchorTxt = "bord du POI";
+   double prot = (dir > 0) ? g_tf[tfSel].protLo : g_tf[tfSel].protHi;
+   bool   protFar = false;
+   if(prot > 0 && ((dir > 0 && prot < anchor) || (dir < 0 && prot > anchor)))
+   {
+      //--- l'ancrage ne vaut que s'il reste a portee : au-dela du plafond il
+      //    ne protege plus la zone, il decrit une autre these.
+      double tryRisk = (dir > 0) ? (entryEff - (prot-buffer)) : ((prot+buffer) - entryEff);
+      if(atrTF > 0 && tryRisk > InpSLMaxATR*atrTF) protFar = true;
+      else { anchor = prot; anchorTxt = StringFormat("swing structurel non casse %s", P(prot)); }
+   }
+
+   double sl     = (dir > 0) ? anchor - buffer : anchor + buffer;
    double risk   = (dir > 0) ? (entryEff - sl) : (sl - entryEff);
+
+   //--- Plancher en ATR : un stop doit survivre a une bougie moyenne de SON
+   //    echelle. Sans lui, le R:R affiche mesure l'etroitesse du stop, pas la
+   //    qualite du setup (EURUSD D1 : 13 pips de stop pour 48 pips d'ATR ->
+   //    R:R annonce de 16, sorti a la premiere bougie).
+   double minRisk = InpSLMinATR*atrTF;
+   bool   slWiden = false;
+   if(risk < minRisk)
+   {
+      risk = minRisk;
+      sl   = (dir > 0) ? entryEff - risk : entryEff + risk;
+      slWiden = true;
+   }
    if(risk <= 0)
       return(head + "Distance de stop nulle ou negative apres tampon -> plan ecarte.\n\n");
 
@@ -1743,7 +1833,7 @@ string BuildPlanFor(int dir, int tfSel, int biasTF, int c1, int c2,
       double v = (dir > 0) ? g_tgtUpLvl[i]   : g_tgtDnLvl[i];
       string t = (dir > 0) ? g_tgtUpTag[i]   : g_tgtDnTag[i];
       bool   q = (dir > 0) ? g_tgtUpTaken[i] : g_tgtDnTaken[i];
-      int    c = (dir > 0) ? g_tgtUpCls[i]   : g_tgtDnCls[i];
+      int    c = (dir > 0) ? g_tgtUpTf[i]    : g_tgtDnTf[i];
       if(dir > 0 && v <= entryEff) continue;
       if(dir < 0 && v >= entryEff) continue;
       if(cap > 0 && ((dir > 0 && v > cap) || (dir < 0 && v < cap))){ nCapped++; continue; }
@@ -1765,16 +1855,16 @@ string BuildPlanFor(int dir, int tfSel, int biasTF, int c1, int c2,
       }
 
    double minSpace = MathMax(atrTF, 0.8*risk);      // protocole 9.3
-   //--- Filtrage par CLASSE : un plan ne vise pas une liquidite plus petite que
-   //    lui. Sans ce filtre, l'echelle de cibles etant un pot commun trie par
-   //    proximite, les plans MN1, W1 et D1 prenaient tous les trois le MEME TP1
-   //    - un haut FAIBLE H4. Un plan mensuel qui sort sur une liquidite de
-   //    quatre heures n'est pas un plan mensuel.
-   //    Passe de classe 0 : classe du plan ou plus forte. Passe 1 : tout, en
-   //    repli declare.
+   //--- Filtrage par RANG DE TIMEFRAME : un plan ne vise pas une liquidite
+   //    plus petite que lui. Le filtre par CLASSE ne suffisait pas - MN1, W1
+   //    et D1 partagent la classe MAJOR, si bien que sur EURUSD les QUATRE
+   //    plans d'achat visaient le meme PDH, le haut d'hier. Un plan sur
+   //    l'echelle k n'accepte que des cibles d'index <= k.
+   //    Passe d'echelle 0 : echelle du plan ou superieure. Passe 1 : tout,
+   //    en repli declare.
    //    Passe de liquidite 0 : INTACTE seulement (une liquidite deja prise
    //    n'est plus un aimant, protocole 4). Passe 1 : repli declare.
-   int planCls = ClassOfIdx(tfSel);
+   int planCls = tfSel;
    double tp[3]; string tpt[3]; int ntp = 0; double lastTP = entryEff;
    bool spentFallback = false, clsFallback = false;
    for(int clsPass = 0; clsPass < 2 && ntp == 0; clsPass++)
@@ -1819,18 +1909,34 @@ string BuildPlanFor(int dir, int tfSel, int biasTF, int c1, int c2,
          + "  Le protocole 5.1 deconseille de batir un plan dessus - a lire comme une zone de surveillance, pas comme une entree.\n";
    s += StringFormat("Famille d'entree : AGRESSIVE (limite au CE). L'alternative confirmation attend un CHoCH %s/%s dans la zone puis entre sur le FVG de retour.\n",
           g_tfNames[c1], g_tfNames[c2]);
-   s += StringFormat("Entree limite   : %s   (cout d'entree integre : %s apres spread de %s)\n",
-          P(entry), P(entryEff), P(spread));
-   s += StringFormat("Stop loss       : %s   (au-dela du POI + tampon %s = max(%.2f x ATR %s ; 3 x spread ; stops_level %s))\n",
-          P(sl), P(buffer), InpSLBufferATR, g_tfNames[tfSel], P(stopsLvl));
-   s += StringFormat("Risque          : %s en prix\n", P(risk));
+   if(idmBeyond)
+      s += StringFormat("  INCOHERENCE POI / INDUCEMENT : l'IDM cote %s (%s) n'est pas pris et se trouve AU-DELA du POI.\n"
+                        "  Le prix doit traverser la zone pour aller le chercher : le POI sera mitige - donc mort - avant\n"
+                        "  que la porte P2 puisse s'ouvrir. Les deux conditions ne peuvent pas etre vraies ensemble.\n",
+             (dir > 0 ? "achat" : "vente"), P(idmS));
+   s += StringFormat("Largeur du POI  : %s   (%.1f x spread ; minimum exige %.1f x)\n",
+          P(poiW), (spread > 0 ? poiW/spread : 0.0), InpPOIMinSpread);
+   s += StringFormat("Entree limite   : %s   (cout d'entree integre : %s apres spread de %s, soit %.0f%% du risque)\n",
+          P(entry), P(entryEff), P(spread), (risk > 0 ? spread/risk*100.0 : 0.0));
+   s += StringFormat("Stop loss       : %s   (ancrage : %s ; tampon %s = max(%.2f x ATR %s ; 3 x spread ; stops_level %s))\n",
+          P(sl), anchorTxt, P(buffer), InpSLBufferATR, g_tfNames[tfSel], P(stopsLvl));
+   if(protFar)
+      s += StringFormat("  Ancrage structurel ECARTE : le swing non casse le plus proche (%s) exigeait un stop de plus de\n"
+                        "  %.2f x ATR %s. Trop loin pour proteger cette zone - repli sur le bord du POI.\n",
+             P(prot), InpSLMaxATR, g_tfNames[tfSel]);
+   if(slWiden)
+      s += StringFormat("  Stop ELARGI au plancher de %.2f x ATR %s : l'ancrage ne donnait que %s, soit moins d'une bougie\n"
+                        "  moyenne de cette echelle. Un stop plus serre aurait gonfle le R:R sans rien dire du setup.\n",
+             InpSLMinATR, g_tfNames[tfSel], P(MathAbs(entryEff - ((dir > 0) ? anchor-buffer : anchor+buffer))));
+   s += StringFormat("Risque          : %s en prix  (%.2f x ATR %s)\n",
+          P(risk), (atrTF > 0 ? risk/atrTF : 0.0), g_tfNames[tfSel]);
    if(ntp == 0)
       s += "Cibles          : aucune liquidite opposee a plus de 0.9 x risque -> R:R non defendable, plan a laisser de cote.\n";
    if(spentFallback)
       s += "  ATTENTION : aucune liquidite INTACTE exploitable dans ce sens ; les cibles ci-dessous ont deja ete prises.\n";
    if(clsFallback)
-      s += StringFormat("  ATTENTION : aucune liquidite de classe %s ou superieure a portee ; les cibles ci-dessous appartiennent a une echelle PLUS PETITE que le plan - la sortie sera atteinte bien avant que l'echelle %s n'ait rendu son mouvement.\n",
-             ClassName(planCls), g_tfNames[tfSel]);
+      s += StringFormat("  ATTENTION : aucune liquidite d'echelle %s ou superieure a portee ; les cibles ci-dessous appartiennent a une echelle PLUS PETITE que le plan - la sortie sera atteinte bien avant que l'echelle %s n'ait rendu son mouvement.\n",
+             g_tfNames[tfSel], g_tfNames[tfSel]);
    if(nCapped > 0)
       s += StringFormat("  Note : %d cible(s) au-dela du %s FORT %s (%s) ecartee(s) - les atteindre supposerait un retournement de la structure %s.\n",
              nCapped, (dir > 0 ? "haut" : "bas"), capTF, P(cap), capTF);
@@ -1852,7 +1958,9 @@ string BuildPlanFor(int dir, int tfSel, int biasTF, int c1, int c2,
 
    double rr1 = (ntp > 0) ? ((dir > 0) ? (tp[0]-entryEff)/risk : (entryEff-tp[0])/risk) : 0.0;
    string verdict;
-   if(ntp == 0 || rr1 < InpMinRR)
+   if(idmBeyond)
+      verdict = StringFormat("NO-GO mecanique : plan INTERNEMENT CONTRADICTOIRE - le POI meurt avant que son inducement (%s) soit pris. Il ne s'agit pas d'attendre : cette entree ne peut pas se produire telle qu'ecrite.", P(idmS));
+   else if(ntp == 0 || rr1 < InpMinRR)
       verdict = StringFormat("NO-GO mecanique : R:R1 %.2f < plancher %.2f apres spread.", rr1, InpMinRR);
    //--- un trade dont le risque reel (lot minimum du broker) depasse la perte
    //    journaliere max ne peut pas etre un GO, quelles que soient les portes :
@@ -1966,9 +2074,9 @@ void WriteAnalysis()
    //--- remise a zero
    ArrayResize(g_confLvl,0);  ArrayResize(g_confTag,0);
    ArrayResize(g_tgtUpLvl,0); ArrayResize(g_tgtUpTag,0);
-   ArrayResize(g_tgtUpTaken,0); ArrayResize(g_tgtUpCls,0);
+   ArrayResize(g_tgtUpTaken,0); ArrayResize(g_tgtUpTf,0);
    ArrayResize(g_tgtDnLvl,0); ArrayResize(g_tgtDnTag,0);
-   ArrayResize(g_tgtDnTaken,0); ArrayResize(g_tgtDnCls,0);
+   ArrayResize(g_tgtDnTaken,0); ArrayResize(g_tgtDnTf,0);
    g_alerts = "";
    g_pdh=0; g_pdl=0; g_pwh=0; g_pwl=0; g_pmh=0; g_pml=0;
    for(int z = 0; z < TFCOUNT; z++){ ResetZone(g_bullPOI[z]); ResetZone(g_bearPOI[z]); g_tf[z].ok = false; }
