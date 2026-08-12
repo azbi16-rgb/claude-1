@@ -183,6 +183,19 @@ Test-Case 'lecture seule : aucun envoi d ordre' {
     }
 }
 
+Test-Case 'la valeur du point n est pas ecrasee par la taille de contrat' {
+    # SYMBOL_TRADE_TICK_VALUE est deja exprime dans la devise du compte :
+    # tv/ts est donc juste, conversion comprise. Le repli sur
+    # SYMBOL_TRADE_CONTRACT_SIZE cassait les paires cotees loin du dollar -
+    # EURJPY annoncait 41.95 % de risque la ou il y en avait 0.81 %.
+    if ($mq5 -match 'valUnit\s*=\s*ct\b') {
+        throw 'repli sur la taille de contrat toujours present'
+    }
+    if ($mq5 -notmatch 'valUnit\s*=\s*\(ts\s*>\s*0\.0\)\s*\?\s*tv\s*/\s*ts') {
+        throw 'la valeur du point ne vient plus de tick_value / tick_size'
+    }
+}
+
 Test-Case 'le compteur d essais est remis a zero apres synchronisation' {
     # Sans cette remise a zero, un symbole ayant depasse le plafond reste
     # NODATA pour toujours, meme une fois son historique arrive.

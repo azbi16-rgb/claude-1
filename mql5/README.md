@@ -182,6 +182,36 @@ sous-chaîne.
 Voir « Liquidité derrière le POI » ci-dessus : passé sous option, désactivée
 par défaut.
 
+## Version 1.12 — dimensionnement de position faux sur les paires exotiques
+
+Bug **antérieur** à la 1.10, resté invisible tant que `CalcLots()` n'était pas
+affiché. En le montrant, la 1.10 l'a mis au jour.
+
+`SYMBOL_TRADE_TICK_VALUE` est déjà exprimé **dans la devise du compte** : le
+rapport `tick_value / tick_size` donne donc directement la valeur d'une unité
+de prix, conversion comprise. Or le code repliait sur
+`SYMBOL_TRADE_CONTRACT_SIZE` dès que le rapport `valUnit / contrat` sortait de
+`[0.2 ; 5]` — c'est-à-dire précisément pour toute paire dont la devise de
+cotation est loin du dollar.
+
+Sur EURJPY, 645 était remplacé par 100 000, soit un facteur 155 : le taux
+USDJPY. Le repli ne corrigeait rien, il **introduisait** l'erreur.
+
+| Symbole | Annoncé | Réel |
+| --- | --- | --- |
+| EURJPY | 0,01 lot — **41,95 %** | 0,03 lot — 0,81 % |
+| AUDJPY | 0,01 lot — **24,44 %** | 0,06 lot — 0,95 % |
+
+Touchait JPY (×155), HKD (×7,8), ZAR (×18), THB, MXN. Les paires cotées en
+USD, EUR, CAD, CHF et les synthétiques Deriv étaient justes — leur rapport
+restait dans la fourchette.
+
+Conséquence pratique : la plupart des avertissements
+`[volume_min -> risque reel …]` de la 1.10 étaient de **fausses alertes**. Ils
+ne subsistent que là où le lot minimum contraint réellement.
+
+Le repli est supprimé. Un test échoue s'il revient.
+
 ## Point volontairement non tranché
 
 Dans `ScanStructure()`, le commentaire affirme que le niveau à franchir *monte*

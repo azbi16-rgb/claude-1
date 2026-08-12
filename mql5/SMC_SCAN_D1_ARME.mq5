@@ -59,7 +59,7 @@
 //  LECTURE SEULE. Aucun ordre n'est jamais envoye.
 //+------------------------------------------------------------------+
 #property copyright "SMC AZBI"
-#property version   "1.11"
+#property version   "1.12"
 #property description "Scanner multi-instruments : detecte sur TOUTE la cote du broker les symboles dont le POI DAILY est deja arme (P1-P4 ouvertes, R:R valide) et ceux dont le declencheur vient de tomber. Incremental, lecture seule."
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -929,15 +929,24 @@ double CalcLots(double slDist, double &riskReal, string &warn, int &volDigits)
    if(slDist <= 0) return(0.0);
    double tv=SymbolInfoDouble(g_sym,SYMBOL_TRADE_TICK_VALUE);
    double ts=SymbolInfoDouble(g_sym,SYMBOL_TRADE_TICK_SIZE);
-   double ct=SymbolInfoDouble(g_sym,SYMBOL_TRADE_CONTRACT_SIZE);
    double vmin=SymbolInfoDouble(g_sym,SYMBOL_VOLUME_MIN);
    double vmax=SymbolInfoDouble(g_sym,SYMBOL_VOLUME_MAX);
    double vstep=SymbolInfoDouble(g_sym,SYMBOL_VOLUME_STEP);
    double bal=AccountInfoDouble(ACCOUNT_BALANCE);
    if(vstep > 0.0) volDigits = (int)MathMax(0, MathRound(-MathLog10(vstep)));
-   double valUnit = (ts > 0) ? tv/ts : 0.0;
+   //--- SYMBOL_TRADE_TICK_VALUE est deja exprime dans la DEVISE DU COMPTE,
+   //    pour un lot : tv/ts donne donc directement la valeur d'une unite de
+   //    prix, conversion de devise comprise.
+   //
+   //    L'ancien repli sur SYMBOL_TRADE_CONTRACT_SIZE quand le rapport
+   //    valUnit/contrat sortait de [0.2 ; 5] cassait exactement les paires
+   //    dont la devise de cotation est loin du dollar. Sur EURJPY il
+   //    remplacait 645 par 100 000, soit un facteur 155 - le taux USDJPY -
+   //    et annoncait 41.95 % de risque la ou il y en avait 0.26 %. Meme
+   //    effet sur HKD (facteur 7.8), ZAR (18), THB, MXN. Le repli ne
+   //    corrigeait rien : il introduisait l'erreur.
+   double valUnit = (ts > 0.0) ? tv/ts : 0.0;
    if(valUnit <= 0){ warn="valeur/point indisponible"; return(0.0); }
-   if(ct > 0){ double ratio = valUnit/ct; if(ratio < 0.2 || ratio > 5.0) valUnit = ct; }
    if(bal <= 0){ warn="solde indisponible"; return(0.0); }
    double lots = (bal*InpRiskPercent/100.0)/(slDist*valUnit);
    if(vstep > 0) lots = MathFloor(lots/vstep + 1e-9)*vstep;
