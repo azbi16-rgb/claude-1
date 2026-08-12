@@ -59,7 +59,7 @@
 //  LECTURE SEULE. Aucun ordre n'est jamais envoye.
 //+------------------------------------------------------------------+
 #property copyright "SMC AZBI"
-#property version   "1.10"
+#property version   "1.11"
 #property description "Scanner multi-instruments : detecte sur TOUTE la cote du broker les symboles dont le POI DAILY est deja arme (P1-P4 ouvertes, R:R valide) et ceux dont le declencheur vient de tomber. Incremental, lecture seule."
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -104,6 +104,13 @@ input double  InpDeadZoneHi    = 60.0;  // Premium au-dessus de ce %
 input double  InpSLBufferATR   = 0.15;  // Tampon SL (x ATR D1)
 input double  InpSLMinATR      = 0.50;  // Stop minimum (x ATR D1)
 input double  InpSLClearATR    = 1.00;  // Degager la liquidite intacte jusqu'a (x ATR)
+//    Le SL degage deja l'IDM et les amas EQH/EQL. L'option ci-dessous y
+//    ajoute le dernier swing intact DERRIERE le POI. C'est plus sur, mais
+//    ce n'est pas un detail : sur un echantillon reel le stop s'elargit
+//    d'un facteur 3 et le R:R suit (GBPSGD 5.82 -> 1.79), ce qui fait
+//    sortir des plans de l'etat PRET. Choix de strategie, donc desactive
+//    par defaut : a activer volontairement, apres comparaison.
+input bool    InpSLClearSwing  = false; // Degager AUSSI le dernier swing intact derriere le POI
 input double  InpRiskPercent   = 1.0;   // Risque par trade (%)
 input double  InpMinRR         = 3.0;   // R:R plancher apres spread
 input double  InpMaxSpreadATR  = 0.15;  // Rejet si spread > (x ATR D1)
@@ -215,18 +222,38 @@ int SpikeDirOf(string sym)
 {
    string u = sym;
    StringToUpper(u);
+
+   //--- BOOM et CRASH : aucun mot courant ne les contient, la recherche
+   //    par sous-chaine est sans risque et tolere les noms colles.
    if(StringFind(u, "BOOM")  >= 0) return(1);    // spikes haussiers
    if(StringFind(u, "CRASH") >= 0) return(-1);   // spikes baissiers
-   if(StringFind(u, "DEX") >= 0)
+
+   //--- DEX, UP et DOWN doivent etre des MOTS ENTIERS. "INDEX" contient
+   //    "DEX", et tous les synthetiques Deriv finissent par "Index" :
+   //    une recherche par sous-chaine faisait de "USDJPY RSI Trend Down
+   //    Index" un instrument a spikes, et surtout captait les
+   //    "Skew Step ... Up" avant leur propre regle - ce qui INVERSAIT
+   //    leur sens de spike. Un veto inverse est pire que pas de veto :
+   //    il autorise precisement le trade que la regle interdit.
+   string tok[];
+   int nt = StringSplit(u, ' ', tok);
+   bool isDex = false, dn = false, up = false;
+   for(int i = 0; i < nt; i++)
    {
-      if(StringFind(u, "DOWN") >= 0) return(-1);
-      if(StringFind(u, "UP")   >= 0) return(1);
+      if(tok[i] == "DEX")  isDex = true;
+      if(tok[i] == "DOWN") dn    = true;
+      if(tok[i] == "UP")   up    = true;
+   }
+   if(isDex)
+   {
+      if(dn) return(-1);
+      if(up) return(1);
    }
    //--- "Skew Step ... Up" = hausse GRADUELLE, chute BRUTALE -> spike vers le bas
    if(StringFind(u, "SKEW") >= 0 && StringFind(u, "STEP") >= 0)
    {
-      if(StringFind(u, "DOWN") >= 0) return(1);
-      if(StringFind(u, "UP")   >= 0) return(-1);
+      if(dn) return(1);
+      if(up) return(-1);
    }
    return(0);
 }
@@ -584,6 +611,7 @@ int DisplacementAfter(const MqlRates &r[], int i, int dir, int maxBars)
 void SetLiquidityBehind(const Swing &st[], double level, int dir, double atr, Zone &z)
 {
    z.liqBehind=false; z.lqbLvl=0; z.lqbDist=0; z.lqbATR=0;
+   if(!InpSLClearSwing) return;          // option inactive : rien a calculer
    double maxD = (atr > 0.0) ? atr*InpLiqBehindATR : 0.0;
    int n = ArraySize(st); double best=0.0, bd=DBL_MAX;
    for(int s = 0; s < n; s++)

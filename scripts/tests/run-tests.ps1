@@ -139,6 +139,74 @@ Test-Case 'aucune commande destructrice' {
     }
 }
 
+# --------------------------------- 4. garde-fous sur l indicateur MetaTrader --
+
+Write-Host "`nGarde-fous du scanner SMC (MQL5)" -ForegroundColor Cyan
+
+$mq5 = Get-Content -Raw -Path (Join-Path $repo 'mql5/SMC_SCAN_D1_ARME.mq5')
+
+Test-Case 'aucun accent dans le .mq5' {
+    # MetaEditor compile sous Windows avec un encodage qui n est pas UTF-8.
+    $m = [regex]::Match($mq5, '[^\x00-\x7F]')
+    if ($m.Success) {
+        $ligne = ($mq5.Substring(0, $m.Index) -split "`n").Count
+        throw "caractere non-ASCII ligne $ligne : « $($m.Value) »"
+    }
+}
+
+Test-Case 'le veto anti-spike compare « DEX » comme un mot entier' {
+    # « INDEX » contient « DEX », et tous les synthetiques Deriv finissent par
+    # « Index ». Une recherche par sous-chaine classait donc toute la cote
+    # comme instruments a spikes, et captait les « Skew Step ... Up » avant
+    # leur propre regle - ce qui INVERSAIT leur sens de spike. Un veto
+    # inverse autorise precisement le trade que la regle interdit.
+    if ($mq5 -match 'StringFind\(\s*u\s*,\s*"DEX"') {
+        throw 'recherche par sous-chaine sur DEX : « INDEX » la declenche'
+    }
+    if ($mq5 -notmatch '==\s*"DEX"') {
+        throw 'comparaison par mot entier sur DEX absente'
+    }
+}
+
+Test-Case 'lecture seule : aucun envoi d ordre' {
+    $interdits = @(
+        '\bOrderSend\b', '\bOrderSendAsync\b', '\bCTrade\b',
+        '\bPositionOpen\b', '\bPositionClose\b',
+        '\bOrderClose\b', '\bOrderModify\b', '\bOrderDelete\b'
+    )
+    foreach ($motif in $interdits) {
+        $m = [regex]::Match($mq5, $motif)
+        if ($m.Success) {
+            $ligne = ($mq5.Substring(0, $m.Index) -split "`n").Count
+            throw "envoi d ordre ligne $ligne : « $($m.Value) »"
+        }
+    }
+}
+
+Test-Case 'le compteur d essais est remis a zero apres synchronisation' {
+    # Sans cette remise a zero, un symbole ayant depasse le plafond reste
+    # NODATA pour toujours, meme une fois son historique arrive.
+    $n = ([regex]::Matches($mq5, '\.tries\s*=\s*0\s*;')).Count
+    if ($n -lt 2) {
+        throw "remise a zero absente : $n occurrence(s), initialisation + reset attendus"
+    }
+}
+
+Test-Case 'les alertes passent par une file' {
+    # L etranglement global perdait definitivement les transitions simultanees :
+    # prevState etant deja mis a jour, elles ne se reproduisaient jamais.
+    if ($mq5 -notmatch 'FlushAlerts\s*\(') { throw 'file d alertes absente' }
+    if ($mq5 -match 'g_lastAlert') { throw 'ancien etranglement toujours present' }
+}
+
+Test-Case 'les seuils d historique sont regles par timeframe' {
+    # Un plancher unique de 60 bougies excluait definitivement tout instrument
+    # de moins de ~14 mois : 336 symboles sur 600 sur un scan reel.
+    foreach ($p in 'InpMinBarsD1', 'InpMinBarsW1', 'InpMinBarsH4', 'InpMinBarsH1') {
+        if ($mq5 -notmatch "input\s+int\s+$p") { throw "$p absent" }
+    }
+}
+
 # ----------------------------------------------------------------- resultat --
 
 Write-Host ''

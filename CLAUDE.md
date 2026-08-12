@@ -14,7 +14,7 @@ La langue du dépôt est le **français**, y compris les messages de commit.
 | `INSTALL-IA-LOCALE.md` | Guide détaillé |
 | `scripts/install-ia-locale.ps1` | Installation automatisée sous Windows |
 | `scripts/lib/Select-LocalModel.ps1` | Règle VRAM → modèle, isolée pour être testable |
-| `scripts/tests/run-tests.ps1` | Tests : syntaxe des scripts + logique de choix |
+| `scripts/tests/run-tests.ps1` | Tests : syntaxe des scripts, logique de choix, garde-fous du scanner MQL5 |
 | `mql5/` | Indicateur MetaTrader 5 `SMC_SCAN_D1_ARME.mq5` — sujet distinct de l'IA locale, voir `mql5/README.md` |
 
 ## Commandes

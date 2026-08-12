@@ -125,12 +125,18 @@ d'un rendu à l'autre (tri par insertion, quasi linéaire), au lieu de deux tris
 - Le fichier n'est plus réécrit toutes les 3 secondes mais en fin de cycle, ou
   toutes les `InpWriteEverySec` secondes.
 
-### Liquidité derrière le POI
+### Liquidité derrière le POI — désormais optionnelle
 
 `SetLiquidityBehind()` remplissait quatre champs que personne ne lisait, alors
 que l'en-tête promet un « SL dégageant la liquidité intacte ». Le niveau trouvé
-alimente maintenant réellement le placement du stop, aux côtés de l'IDM et des
-EQH/EQL. `InpLiqBehindATR` a enfin un effet.
+peut maintenant alimenter le placement du stop, aux côtés de l'IDM et des
+EQH/EQL — mais **sous l'option `InpSLClearSwing`, désactivée par défaut**.
+
+Raison : ce n'est pas un nettoyage, c'est un changement de stratégie. Mesuré
+sur un scan réel, le stop s'élargit d'un facteur 3 et le R:R suit
+(GBPSGD : SL 1.70661 → 1.69849, R:R 5.82 → 1.79), ce qui fait sortir des plans
+de l'état `PRET`. Le stop est plus sûr, mais le choix appartient au
+propriétaire de la stratégie, pas au correctif.
 
 ### Divers
 
@@ -139,11 +145,42 @@ EQH/EQL. `InpLiqBehindATR` a enfin un effet.
 - Nouvelle colonne `PORTES` (`4/5`).
 - À état égal, l'achat n'est plus privilégié par simple ordre du code : on
   départage sur les portes ouvertes, puis le R:R, puis la distance.
-- `SpikeDirOf()` compare en majuscules et accepte « Skewed Step » : c'est le
-  garde-fou le plus critique du fichier, il ne doit pas tomber sur un
-  renommage de casse côté broker.
 - Le volume minimum qui force un risque supérieur à celui demandé est signalé
   dans le fichier (`[volume_min -> risque reel 3.42%]`).
+
+## Version 1.11 — ce que le premier scan réel a corrigé
+
+Le premier scan avec la 1.10 a révélé deux défauts introduits par la 1.10
+elle-même. Ils sont corrigés.
+
+### Le veto anti-spike était inversé (grave)
+
+La 1.10 comparait les noms en majuscules pour résister aux renommages du
+broker. Mais **`"INDEX"` contient `"DEX"`**, et tous les synthétiques Deriv
+finissent par « Index ». La branche DEX captait donc les noms avant la règle
+Skew et appliquait la règle inverse :
+
+| Symbole | Origine (correct) | v1.10 | v1.11 |
+| --- | --- | --- | --- |
+| `Skew Step Index 4 Down` | +1 | −1 | +1 |
+| `Skew Step Index 5 Up` | −1 | +1 | −1 |
+| `USDJPY RSI Trend Down Index` | 0 | −1 | 0 |
+| `Trek Up Index` | 0 | +1 | 0 |
+
+22 régressions au total sur les noms réels de la cote. Un veto **inversé** est
+pire que pas de veto : il autorise précisément le trade que la règle interdit.
+
+`DEX`, `UP` et `DOWN` sont désormais comparés comme des **mots entiers**.
+`BOOM` et `CRASH` restent en sous-chaîne : aucun mot courant ne les contient,
+et cela tolère les noms accolés. La variante « Skewed Step » reste reconnue.
+
+Un test permanent (`npm test`) échoue si la comparaison redevient une
+sous-chaîne.
+
+### Stops élargis sans le dire
+
+Voir « Liquidité derrière le POI » ci-dessus : passé sous option, désactivée
+par défaut.
 
 ## Point volontairement non tranché
 
@@ -167,14 +204,19 @@ tel quel**, et la question documentée dans le code.
 | `InpFilterExclude` | `""` | mettre `micro` supprime les doublons `XXXmicro` |
 | `InpShowOnlyHot` | `false` | à `true`, l'écran ne garde que PRET / ARME / DECLENCHE |
 | `InpMinRR` | 3.0 | mesuré sur la cible la **plus proche**, pas la finale |
+| `InpSLClearSwing` | `false` | à `true`, stops nettement plus larges et R:R plus bas |
 
 ## Vérification
 
-MQL5 ne se compile pas hors de MetaEditor. Le contrôle statique disponible ici
-(équilibrage des délimiteurs hors chaînes et commentaires, absence de caractère
-non-ASCII, identifiants supprimés, appels non résolus, fonctions et paramètres
-d'entrée inutilisés) passe sans erreur ni avertissement. **La compilation dans
-MetaEditor reste à faire avant utilisation.**
+MQL5 ne se compile pas hors de MetaEditor. **La compilation dans MetaEditor
+reste à faire avant utilisation.** Ce qui est vérifié automatiquement :
+
+- `npm test` — garde-fous sur le source : absence d'accent, comparaison de
+  `DEX` par mot entier, aucun envoi d'ordre, remise à zéro du compteur
+  d'essais, file d'alertes, seuils d'historique par timeframe.
+- Contrôle statique hors dépôt : équilibrage des délimiteurs hors chaînes et
+  commentaires, identifiants supprimés, appels non résolus, fonctions et
+  paramètres d'entrée inutilisés.
 
 Les fichiers `.mq5` ne contiennent aucun accent : ils sont compilés sous
 Windows par un éditeur dont l'encodage par défaut n'est pas UTF-8.
