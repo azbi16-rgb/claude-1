@@ -139,6 +139,144 @@ Test-Case 'aucune commande destructrice' {
     }
 }
 
+# ------------------------------------------- 4. pas d accent dans les .ps1 --
+
+# Les scripts sont executes par powershell.exe 5.1 sous Windows, dont
+# l encodage par defaut n est pas UTF-8 : un accent y devient illisible.
+# La plage testee couvre les lettres latines accentuees sans toucher aux
+# guillemets « » (U+00AB / U+00BB), eux inoffensifs.
+
+Write-Host "`nEncodage des scripts PowerShell" -ForegroundColor Cyan
+
+# Motif ecrit en echappements Unicode : sinon ce fichier se signalerait
+# lui-meme, puisqu il fait partie des scripts analyses.
+$accentue = [regex]::new('[' + [char]0x00C0 + '-' + [char]0x00FF + ']')
+
+foreach ($f in $scripts) {
+    $rel = [IO.Path]::GetRelativePath($repo, $f.FullName)
+    Test-Case "sans accent : $rel" {
+        $contenu = Get-Content -Raw -Path $f.FullName
+        $m = $accentue.Match($contenu)
+        if ($m.Success) {
+            $ligne = ($contenu.Substring(0, $m.Index) -split "`n").Count
+            throw "caractere accentue ligne $ligne : U+$('{0:X4}' -f [int][char]$m.Value)"
+        }
+    }
+}
+
+# --------------------------------------------------- 5. URL du serveur FMP --
+
+Write-Host "`nConstruction de l URL du serveur MCP FMP" -ForegroundColor Cyan
+
+. (Join-Path $repo 'scripts/lib/Get-FmpMcpUrl.ps1')
+
+Test-Case 'l adresse officielle est bien celle documentee par FMP' {
+    Assert-Equal 'https://financialmodelingprep.com/mcp' (Get-FmpMcpEndpoint)
+}
+
+Test-Case 'la cle est placee dans la chaine de requete' {
+    # FMP refuse la cle en en-tete : elle DOIT etre dans l URL.
+    Assert-Equal 'https://financialmodelingprep.com/mcp?apikey=abc123' (Get-FmpMcpUrl -ApiKey 'abc123')
+}
+
+Test-Case 'une cle contenant un caractere special est encodee' {
+    $u = Get-FmpMcpUrl -ApiKey 'a+b/c=d&e'
+    $valeur = ($u -split 'apikey=', 2)[1]
+    if ($valeur -match '[+/=&]') { throw "caractere non encode dans <$valeur>" }
+    Assert-Equal 'https://financialmodelingprep.com/mcp?apikey=a%2Bb%2Fc%3Dd%26e' $u
+}
+
+Test-Case 'les espaces autour de la cle sont ignores' {
+    Assert-Equal (Get-FmpMcpUrl -ApiKey 'abc123') (Get-FmpMcpUrl -ApiKey "  abc123`t")
+}
+
+Test-Case 'le mode masque ne laisse pas fuiter la cle' {
+    $u = Get-FmpMcpUrl -ApiKey 'cle_tres_secrete_9999' -Masked
+    if ($u -match 'secrete') { throw "la cle apparait dans <$u>" }
+    if ($u -notmatch '9999$') { throw "les 4 derniers caracteres devraient rester lisibles : <$u>" }
+}
+
+Test-Case 'une cle vide est refusee' {
+    try {
+        Get-FmpMcpUrl -ApiKey '   ' | Out-Null
+        throw 'aucune erreur levee alors que la cle est vide'
+    }
+    catch {
+        if ($_.Exception.Message -notmatch 'vide') { throw $_ }
+    }
+}
+
+# --------------------------- 6. garde-fous sur le script de configuration --
+
+Write-Host "`nGarde-fous du script de configuration MCP" -ForegroundColor Cyan
+
+$configurateur = Join-Path $repo 'scripts/configure-mcp-fmp.ps1'
+$texteMcp = Get-Content -Raw -Path $configurateur
+
+Test-Case 'le mode simulation -DryRun existe' {
+    if ($texteMcp -notmatch '\[switch\]\$DryRun') { throw 'parametre -DryRun absent' }
+}
+
+Test-Case 'le script reutilise Get-FmpMcpUrl au lieu de coder l URL en dur' {
+    if ($texteMcp -notmatch 'Get-FmpMcpUrl') { throw 'URL potentiellement dupliquee' }
+    if ($texteMcp -match 'financialmodelingprep\.com/mcp') {
+        throw 'adresse du serveur ecrite en dur : elle vit dans scripts/lib/Get-FmpMcpUrl.ps1'
+    }
+}
+
+Test-Case 'la cle est verifiee par un appel reel, pas seulement par tools/list' {
+    # tools/list repond meme avec une cle invalide : seul tools/call tranche.
+    if ($texteMcp -notmatch 'tools/call') { throw 'aucun appel reel : la cle ne serait pas verifiee' }
+}
+
+Test-Case 'aucune cle API n est ecrite en dur' {
+    if ($texteMcp -match '(?i)apikey\s*=\s*[''"][A-Za-z0-9]{8,}') { throw 'cle API en dur dans le script' }
+}
+
+Test-Case 'aucune commande destructrice' {
+    $interdits = @(
+        '\bRemove-Item\b'
+        '\bRemove-ItemProperty\b'
+        '\bUninstall-\w+'
+        # « claude mcp remove » reellement invoque : le script se contente de
+        # citer la commande dans un message, jamais de l executer.
+        '(?m)^\s*&?\s*claude\s+mcp\s+remove\b'
+        '(?m)^\s*(del|rm|rmdir|erase|ri)\s'
+    )
+    foreach ($motif in $interdits) {
+        $m = [regex]::Match($texteMcp, $motif)
+        if ($m.Success) {
+            $ligne = ($texteMcp.Substring(0, $m.Index) -split "`n").Count
+            throw "commande potentiellement destructrice ligne $ligne : « $($m.Value.Trim()) »"
+        }
+    }
+}
+
+# ------------------------------------------------- 7. coherence de .mcp.json --
+
+Write-Host "`nDeclaration .mcp.json du depot" -ForegroundColor Cyan
+
+$mcpJson = Join-Path $repo '.mcp.json'
+$texteJson = Get-Content -Raw -Path $mcpJson
+
+Test-Case '.mcp.json est un JSON valide declarant un serveur en HTTP' {
+    $conf = $texteJson | ConvertFrom-Json
+    if (-not $conf.mcpServers.fmp) { throw 'serveur « fmp » absent' }
+    Assert-Equal 'http' $conf.mcpServers.fmp.type
+}
+
+Test-Case '.mcp.json pointe sur la meme adresse que Get-FmpMcpEndpoint' {
+    $conf = $texteJson | ConvertFrom-Json
+    $attendu = '{0}?apikey=${{FMP_API_KEY}}' -f (Get-FmpMcpEndpoint)
+    Assert-Equal $attendu $conf.mcpServers.fmp.url
+}
+
+Test-Case '.mcp.json ne contient aucune cle en clair' {
+    # Le fichier est versionne : il ne doit porter que la substitution.
+    if ($texteJson -notmatch '\$\{FMP_API_KEY\}') { throw 'la substitution ${FMP_API_KEY} a disparu' }
+    if ($texteJson -match 'apikey=(?!\$\{FMP_API_KEY\})[A-Za-z0-9]') { throw 'cle API en clair dans un fichier versionne' }
+}
+
 # ----------------------------------------------------------------- resultat --
 
 Write-Host ''

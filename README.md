@@ -9,6 +9,8 @@ Notes et outils d'installation d'une **IA locale** sur PC Windows
 | --- | --- |
 | [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md) | Guide complet : choix du modèle selon la VRAM, installation d'Ollama, interfaces graphiques, Git/GitHub, dépannage |
 | [`scripts/install-ia-locale.ps1`](scripts/install-ia-locale.ps1) | Script PowerShell qui fait tout automatiquement |
+| [`MCP-FMP.md`](MCP-FMP.md) | Brancher les données financières Financial Modeling Prep sur Claude et sur l'IA locale |
+| [`scripts/configure-mcp-fmp.ps1`](scripts/configure-mcp-fmp.ps1) | Configure et **vérifie** le connecteur MCP FMP |
 
 ## Démarrage rapide
 
@@ -60,3 +62,26 @@ graphique ou sur le processeur.
 | Pas de GPU | `qwen3:4b` | 4096 |
 
 Détails et justification des seuils dans [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md).
+
+## Données financières : le connecteur MCP FMP
+
+Le serveur MCP officiel de **Financial Modeling Prep** ajoute 28 outils —
+cotations, historiques, états financiers, calendriers, forex, crypto, matières
+premières — à Claude et à LM Studio. Il est hébergé par FMP : rien à installer,
+seulement une clé API à déclarer.
+
+```powershell
+# Simulation : vérifie la clé, n'enregistre rien
+.\scripts\configure-mcp-fmp.ps1 -DryRun
+
+# Configuration réelle
+.\scripts\configure-mcp-fmp.ps1 -ApiKey "votre_cle_fmp"
+```
+
+Le script ne se contente pas d'écrire une URL : il ouvre une session MCP et
+appelle réellement un outil. C'est nécessaire, car **le serveur publie ses 28
+outils même avec une clé invalide** — l'erreur ne surgirait qu'en pleine
+conversation.
+
+Marche à suivre complète, liste des outils et dépannage dans
+[`MCP-FMP.md`](MCP-FMP.md).

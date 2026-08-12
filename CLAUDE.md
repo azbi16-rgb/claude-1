@@ -12,9 +12,13 @@ La langue du dépôt est le **français**, y compris les messages de commit.
 | --- | --- |
 | `README.md` | Point d'entrée, démarrage rapide |
 | `INSTALL-IA-LOCALE.md` | Guide détaillé |
+| `MCP-FMP.md` | Guide du connecteur MCP Financial Modeling Prep |
 | `scripts/install-ia-locale.ps1` | Installation automatisée sous Windows |
+| `scripts/configure-mcp-fmp.ps1` | Configuration et vérification du connecteur MCP FMP |
 | `scripts/lib/Select-LocalModel.ps1` | Règle VRAM → modèle, isolée pour être testable |
-| `scripts/tests/run-tests.ps1` | Tests : syntaxe des scripts + logique de choix |
+| `scripts/lib/Get-FmpMcpUrl.ps1` | URL du serveur MCP FMP, isolée pour être testable |
+| `scripts/tests/run-tests.ps1` | Tests : syntaxe, encodage, logique de choix, garde-fous |
+| `.mcp.json` | Déclaration du serveur FMP pour Claude Code, clé lue dans `${FMP_API_KEY}` |
 
 ## Commandes
 
@@ -44,6 +48,22 @@ plutôt que de la contourner, et se termine par un `ollama ps` qui prouve que le
 modèle tourne bien sur le GPU. C'est le cœur de l'outil : un modèle qui déborde
 de la VRAM voit sa vitesse divisée par trois ou quatre **sans aucun message
 d'erreur**.
+
+**Aucune clé API dans un fichier versionné.** `.mcp.json` ne contient que la
+substitution `${FMP_API_KEY}` ; la clé vit dans la variable d'environnement
+utilisateur. Un test échoue si une clé littérale apparaît dans `.mcp.json` ou
+dans `scripts/configure-mcp-fmp.ps1`. Toute URL affichée passe par
+`Get-FmpMcpUrl -Masked`.
+
+**Ne jamais dupliquer l'adresse du serveur MCP.** Elle vit dans
+`scripts/lib/Get-FmpMcpUrl.ps1`. Le script de configuration la charge par
+`dot-sourcing` ; un test vérifie que `.mcp.json` pointe sur la même adresse et
+qu'aucune URL n'est écrite en dur ailleurs.
+
+**Vérifier une connexion MCP suppose un appel réel.** Le serveur FMP répond à
+`initialize` et publie ses 28 outils **même avec une clé invalide** : seul un
+`tools/call` distingue une clé valide d'une clé refusée. C'est le pendant exact
+de `ollama ps` — dans les deux cas, l'échec est silencieux jusqu'à l'usage.
 
 **Les seuils de VRAM se justifient par le calcul.** Ils ne sont pas arbitraires :
 poids du modèle + cache KV + ~500 Mo réservés par le système. Modifier un seuil
