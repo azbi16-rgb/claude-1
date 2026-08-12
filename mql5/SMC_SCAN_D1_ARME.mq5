@@ -59,7 +59,7 @@
 //  LECTURE SEULE. Aucun ordre n'est jamais envoye.
 //+------------------------------------------------------------------+
 #property copyright "SMC AZBI"
-#property version   "1.12"
+#property version   "1.20"
 #property description "Scanner multi-instruments : detecte sur TOUTE la cote du broker les symboles dont le POI DAILY est deja arme (P1-P4 ouvertes, R:R valide) et ceux dont le declencheur vient de tomber. Incremental, lecture seule."
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -95,7 +95,8 @@ input double  InpSigH4         = 3.5;   // sig H4
 input double  InpSigH1         = 3.0;   // sig H1
 input double  InpFVGMinATR     = 0.10;  // FVG minimum (x ATR)
 input double  InpEQTolATR      = 0.15;  // Tolerance amas EQH/EQL (x ATR)
-input double  InpOBMinScore    = 0.75;  // Score OB exploitable
+input double  InpPOIMinScore   = 0.60;  // Score minimum pour que la porte P3 s'ouvre (tous types)
+input double  InpPOIProxATR    = 3.00;  // Distance a laquelle un POI vaut moitie moins (x ATR)
 input double  InpLiqBehindATR  = 2.00;  // Liquidite derriere le POI (x ATR max)
 //--- Premium / discount
 input double  InpDeadZoneLo    = 40.0;  // Discount sous ce %
@@ -156,6 +157,25 @@ input string  InpFileName      = "SMC_SCAN_D1.txt"; // Fichier de sortie
 #define MIN_BARS_ABS 20   // en dessous, aucune structure n'est calculable
 
 //+------------------------------------------------------------------+
+//| POIDS DU SCORE D'UN POI - somme des poids de base = 1.00           |
+//|  Un POI n'est pas bon parce qu'il est proche : il est bon parce    |
+//|  qu'il porte les traces de ce qui l'a cree. Chaque composante est  |
+//|  une trace mesurable, aucune n'est un avis.                        |
+//|  Le bonus de confluence s'ajoute par-dessus, score plafonne a 1.   |
+//+------------------------------------------------------------------+
+#define W_BASE   0.20   // la zone existe et n'a pas ete mitigee
+#define W_IMB    0.20   // desequilibre : sans lui, simple chevauchement
+#define W_LIQ    0.15   // la zone s'est formee apres une prise de liquidite
+#define W_BOS    0.20   // la zone a PRODUIT une cassure de structure
+#define W_THICK  0.15   // epaisseur utile (seuil deduit, voir ScoreZone)
+#define W_FRESH  0.10   // fraicheur
+#define W_CONF   0.10   // bonus : zones d'un autre type superposees
+
+#define POI_FRESH_FULL  20   // bougies : credit de fraicheur plein
+#define POI_FRESH_ZERO 120   // bougies : credit de fraicheur nul
+#define POI_BOS_WINDOW  20   // bougies apres la zone ou chercher la cassure
+
+//+------------------------------------------------------------------+
 struct Swing { int idx; double price; bool isHigh; bool broken; bool swept; bool strong; };
 struct SBreak{ int idx; int dir; double level; string label; };
 
@@ -163,7 +183,8 @@ struct Zone
 {
    bool   valid; int type; int dir;
    double lo, hi, ce; int idx; double score;
-   bool   imb, liqTaken, mitig;
+   bool   imb, liqTaken, mitig, sBreak;
+   int    conf;                       // zones d'un AUTRE type superposees
    double posPct;
    bool   liqBehind; double lqbLvl, lqbDist, lqbATR;
 };
@@ -187,7 +208,7 @@ struct ScanRow
    int      prevState;
    int      dir;
    bool     hasPlan;
-   double   entry, sl, tp1, rr, lots, riskReal, distATR, riskATR;
+   double   entry, sl, tp1, rr, lots, riskReal, distATR, riskATR, score;
    int      gates, volDig;
    string   poiName, missing, note, lotWarn;
    datetime updated;
@@ -561,7 +582,7 @@ void FindLiquidity(const MqlRates &r[], const Swing &fr[], double price, double 
 void ResetZone(Zone &z)
 {
    z.valid=false; z.type=POI_OB; z.dir=0; z.lo=0; z.hi=0; z.ce=0; z.idx=0; z.score=0;
-   z.imb=false; z.liqTaken=false; z.mitig=false;
+   z.imb=false; z.liqTaken=false; z.mitig=false; z.sBreak=false; z.conf=0;
    z.posPct=50.0; z.liqBehind=false; z.lqbLvl=0; z.lqbDist=0; z.lqbATR=0;
 }
 
@@ -605,6 +626,90 @@ int DisplacementAfter(const MqlRates &r[], int i, int dir, int maxBars)
    return(-1);
 }
 
+//  La zone a-t-elle PRODUIT une cassure de structure dans son sens, dans
+//  les bougies qui l'ont suivie ? C'est la difference entre une zone que
+//  le prix a traversee et une zone d'ou le marche est reparti en cassant
+//  la structure. La seconde porte une empreinte, la premiere non.
+bool BreakAfter(const SBreak &ev[], int i, int dir, int maxBars)
+{
+   int m = ArraySize(ev);
+   for(int e = 0; e < m; e++)
+      if(ev[e].dir == dir && ev[e].idx < i && ev[e].idx >= i-maxBars) return(true);
+   return(false);
+}
+
+//+------------------------------------------------------------------+
+//| SCORE D'UN POI, sur [0 ; 1]                                        |
+//|  Remplace l'ancien bareme, qui donnait 1.00 a TOUT FVG sans le     |
+//|  regarder. Consequence mesuree sur un scan reel : 227 des 309 POI  |
+//|  retenus etaient des FVG, et 74 d'entre eux etaient si minces que  |
+//|  le stop tombait sur son plancher - le R:R affiche ne mesurait     |
+//|  alors plus la zone mais le plancher.                              |
+//+------------------------------------------------------------------+
+double ScoreZone(const Zone &z, double atr)
+{
+   double s = W_BASE;
+   if(z.imb)      s += W_IMB;
+   if(z.liqTaken) s += W_LIQ;
+   if(z.sBreak)   s += W_BOS;
+
+   //--- EPAISSEUR. Le seuil n'est pas choisi, il se DEDUIT du placement
+   //    du stop : l'entree est au milieu de la zone, le stop au-dela du
+   //    bord oppose plus le tampon, donc risque = epaisseur/2 + tampon.
+   //    Le risque ne depasse le plancher InpSLMinATR qu'a partir de
+   //    epaisseur = 2 x (InpSLMinATR - InpSLBufferATR). En dessous, c'est
+   //    le plancher qui fixe le risque, pas la zone : le R:R devient
+   //    arithmetique et non structurel. Avec les valeurs par defaut :
+   //    2 x (0.50 - 0.15) = 0.70 ATR.
+   double thickRef = 2.0*(InpSLMinATR - InpSLBufferATR);
+   if(thickRef <= 0.0) thickRef = 0.50;
+   if(atr > 0.0)
+   {
+      double t = (z.hi - z.lo)/(thickRef*atr);
+      if(t > 1.0) t = 1.0;
+      if(t < 0.0) t = 0.0;
+      s += W_THICK*t;
+   }
+
+   //--- FRAICHEUR. En D1, plein credit jusqu'a un mois, nul au-dela de
+   //    six : passe ce delai, le contexte qui a forme la zone a disparu.
+   double f = 1.0;
+   if(z.idx > POI_FRESH_FULL)
+      f = (double)(POI_FRESH_ZERO - z.idx)/(double)(POI_FRESH_ZERO - POI_FRESH_FULL);
+   if(f < 0.0) f = 0.0;
+   if(f > 1.0) f = 1.0;
+   s += W_FRESH*f;
+
+   if(s > 1.0) s = 1.0;
+   return(s);
+}
+
+//  CONFLUENCE : un FVG loge dans un OB, un OB sur un Breaker. Deux
+//  lectures independantes qui designent le meme prix valent mieux qu'une.
+//  Se calcule apres coup, une fois toutes les zones construites.
+void ApplyConfluence(Zone &zones[])
+{
+   int n = ArraySize(zones);
+   for(int a = 0; a < n; a++)
+   {
+      if(!zones[a].valid) continue;
+      int c = 0;
+      for(int b = 0; b < n; b++)
+      {
+         if(b == a || !zones[b].valid) continue;
+         if(zones[b].dir != zones[a].dir) continue;
+         if(zones[b].type == zones[a].type) continue;
+         if(zones[b].lo <= zones[a].hi && zones[b].hi >= zones[a].lo) c++;
+      }
+      zones[a].conf = c;
+      if(c > 0)
+      {
+         zones[a].score += (c >= 2) ? W_CONF : W_CONF*0.5;
+         if(zones[a].score > 1.0) zones[a].score = 1.0;
+      }
+   }
+}
+
 //  Liquidite intacte DERRIERE le POI : le dernier swing non casse et non
 //  balaye au-dela de la zone. C'est ce niveau que le stop doit degager,
 //  sans quoi il est pose pile sur la cible du prochain balayage.
@@ -635,7 +740,7 @@ bool ZoneMitigated(const MqlRates &r[], int fromIdx, double lo, double hi)
 }
 
 void BuildPOI(const MqlRates &r[], int total, double atr,
-              const Swing &st[], double rLo, double rHi,
+              const Swing &st[], const SBreak &ev[], double rLo, double rHi,
               Zone &zones[])
 {
    ArrayResize(zones,0);
@@ -654,10 +759,11 @@ void BuildPOI(const MqlRates &r[], int total, double atr,
          z.lo=r[i].low; z.hi=r[i].high; z.ce=(z.lo+z.hi)/2.0;
          z.liqTaken=(r[i].high > r[i+1].high);
          z.imb=HasImbalanceAfter(r,total,i,-1,atr);
+         z.sBreak=BreakAfter(ev,i,-1,POI_BOS_WINDOW);
          z.mitig=ZoneMitigated(r,dispB-1,z.lo,z.hi);
          z.posPct=PosOfLevel(z.ce,rLo,rHi);
          SetLiquidityBehind(st,z.hi,-1,atr,z);
-         z.score=0.35+(z.imb?0.30:0.0)+(z.liqTaken?0.25:0.0)+(!z.mitig?0.10:0.0);
+         z.score=ScoreZone(z,atr);
          z.valid=true; PushZone(zones,z);
 
          int fail=-1;
@@ -669,9 +775,10 @@ void BuildPOI(const MqlRates &r[], int total, double atr,
             b.lo=z.lo; b.hi=z.hi; b.ce=z.ce;
             b.mitig=ZoneMitigated(r,fail-1,b.lo,b.hi);
             b.imb=z.imb; b.liqTaken=z.liqTaken;
+            b.sBreak=BreakAfter(ev,fail,b.dir,POI_BOS_WINDOW);
             b.posPct=PosOfLevel(b.ce,rLo,rHi);
             SetLiquidityBehind(st,b.lo,1,atr,b);
-            b.score=0.35+(b.imb?0.30:0.0)+(b.liqTaken?0.25:0.0)+(!b.mitig?0.10:0.0);
+            b.score=ScoreZone(b,atr);
             b.valid=true; PushZone(zones,b);
          }
       }
@@ -684,10 +791,11 @@ void BuildPOI(const MqlRates &r[], int total, double atr,
          z.lo=r[i].low; z.hi=r[i].high; z.ce=(z.lo+z.hi)/2.0;
          z.liqTaken=(r[i].low < r[i+1].low);
          z.imb=HasImbalanceAfter(r,total,i,1,atr);
+         z.sBreak=BreakAfter(ev,i,1,POI_BOS_WINDOW);
          z.mitig=ZoneMitigated(r,dispH-1,z.lo,z.hi);
          z.posPct=PosOfLevel(z.ce,rLo,rHi);
          SetLiquidityBehind(st,z.lo,1,atr,z);
-         z.score=0.35+(z.imb?0.30:0.0)+(z.liqTaken?0.25:0.0)+(!z.mitig?0.10:0.0);
+         z.score=ScoreZone(z,atr);
          z.valid=true; PushZone(zones,z);
 
          int fail=-1;
@@ -699,9 +807,10 @@ void BuildPOI(const MqlRates &r[], int total, double atr,
             b.lo=z.lo; b.hi=z.hi; b.ce=z.ce;
             b.mitig=ZoneMitigated(r,fail-1,b.lo,b.hi);
             b.imb=z.imb; b.liqTaken=z.liqTaken;
+            b.sBreak=BreakAfter(ev,fail,b.dir,POI_BOS_WINDOW);
             b.posPct=PosOfLevel(b.ce,rLo,rHi);
             SetLiquidityBehind(st,b.hi,-1,atr,b);
-            b.score=0.35+(b.imb?0.30:0.0)+(b.liqTaken?0.25:0.0)+(!b.mitig?0.10:0.0);
+            b.score=ScoreZone(b,atr);
             b.valid=true; PushZone(zones,b);
          }
       }
@@ -713,23 +822,42 @@ void BuildPOI(const MqlRates &r[], int total, double atr,
       {
          Zone z; ResetZone(z);
          z.type=POI_FVG; z.dir=1; z.idx=i-1;
-         z.lo=r[i+1].high; z.hi=r[i-1].low; z.ce=(z.lo+z.hi)/2.0;
+         z.lo=r[i+1].high; z.hi=r[i-1].low;
          z.imb=true; z.liqTaken=(r[i].low < r[i+1].low);
-         for(int j = i-2; j >= 1; j--) if(r[j].low <= z.ce){ z.mitig=true; break; }
+         //--- REMPLISSAGE PARTIEL. Le prix entre dans un FVG haussier par le
+         //    haut : ce qui reste exploitable est la part INTACTE, pas la
+         //    largeur d'origine. L'ancienne version gardait la zone entiere
+         //    jusqu'au toucher du milieu puis la jetait d'un coup - entree
+         //    fausse avant, zone perdue apres. On garde le residu et on le
+         //    laisse maigrir : le score d'epaisseur s'en charge.
+         double fill = z.hi;
+         for(int j = i-2; j >= 1; j--)
+            if(r[j].low < fill){ fill = r[j].low; if(fill <= z.lo) break; }
+         if(fill <= z.lo)      z.mitig = true;
+         else if(fill < z.hi)  z.hi = fill;
+         z.ce=(z.lo+z.hi)/2.0;
+         z.sBreak=BreakAfter(ev,z.idx,1,POI_BOS_WINDOW);
          z.posPct=PosOfLevel(z.ce,rLo,rHi);
          SetLiquidityBehind(st,z.lo,1,atr,z);
-         z.score=1.0; z.valid=true; PushZone(zones,z);
+         z.score=ScoreZone(z,atr); z.valid=true; PushZone(zones,z);
       }
       if(r[i+1].low > r[i-1].high && (r[i+1].low - r[i-1].high) >= minGap)
       {
          Zone z; ResetZone(z);
          z.type=POI_FVG; z.dir=-1; z.idx=i-1;
-         z.lo=r[i-1].high; z.hi=r[i+1].low; z.ce=(z.lo+z.hi)/2.0;
+         z.lo=r[i-1].high; z.hi=r[i+1].low;
          z.imb=true; z.liqTaken=(r[i].high > r[i+1].high);
-         for(int j = i-2; j >= 1; j--) if(r[j].high >= z.ce){ z.mitig=true; break; }
+         //--- remplissage partiel, par le bas cette fois
+         double fill = z.lo;
+         for(int j = i-2; j >= 1; j--)
+            if(r[j].high > fill){ fill = r[j].high; if(fill >= z.hi) break; }
+         if(fill >= z.hi)      z.mitig = true;
+         else if(fill > z.lo)  z.lo = fill;
+         z.ce=(z.lo+z.hi)/2.0;
+         z.sBreak=BreakAfter(ev,z.idx,-1,POI_BOS_WINDOW);
          z.posPct=PosOfLevel(z.ce,rLo,rHi);
          SetLiquidityBehind(st,z.hi,-1,atr,z);
-         z.score=1.0; z.valid=true; PushZone(zones,z);
+         z.score=ScoreZone(z,atr); z.valid=true; PushZone(zones,z);
       }
    }
 
@@ -759,9 +887,10 @@ void BuildPOI(const MqlRates &r[], int total, double atr,
          z.type=POI_SCOB; z.idx=j; z.ce=(z.lo+z.hi)/2.0;
          z.liqTaken=true;
          z.mitig=ZoneMitigated(r,j-1,z.lo,z.hi);
+         z.sBreak=BreakAfter(ev,j,z.dir,POI_BOS_WINDOW);
          z.posPct=PosOfLevel(z.ce,rLo,rHi);
          SetLiquidityBehind(st,(z.dir>0?z.lo:z.hi),z.dir,atr,z);
-         z.score=0.35+(z.imb?0.30:0.0)+0.25+(!z.mitig?0.10:0.0);
+         z.score=ScoreZone(z,atr);
          z.valid=true; PushZone(zones,z);
          break;
       }
@@ -771,39 +900,59 @@ void BuildPOI(const MqlRates &r[], int total, double atr,
 bool PoiUsable(const Zone &z)
 {
    if(!z.valid || z.mitig) return(false);
-   if(z.type == POI_OB && (z.score < InpOBMinScore || !z.imb)) return(false);
+   if(z.hi <= z.lo)        return(false);   // entierement comblee
    return(true);
 }
-bool FirstRank(const Zone &z){ return(z.imb && z.score >= InpOBMinScore); }
 
-bool SelectPOI(const Zone &zones[], int dir, double price, Zone &out)
+//+------------------------------------------------------------------+
+//| CHOIX DU POI : qualite CONTRE distance                             |
+//|  L'ancienne selection prenait la zone la PLUS PROCHE parmi celles  |
+//|  d'un rang donne, sans jamais regarder leur score. Comme tout FVG  |
+//|  valait 1.00 d'office, cela revenait a "le premier trou de trois  |
+//|  bougies rencontre" - d'ou 227 FVG sur 309 POI retenus, dont un   |
+//|  tiers trop minces pour porter un stop.                            |
+//|                                                                    |
+//|  Desormais : rang = score / (1 + distance_ATR / InpPOIProxATR).    |
+//|  Une zone deux fois plus loin doit etre deux fois meilleure. La    |
+//|  distance se mesure au BORD de la zone, nulle si le prix est       |
+//|  dedans : une zone large ne doit pas etre penalisee pour sa        |
+//|  largeur.                                                          |
+//+------------------------------------------------------------------+
+bool SelectPOI(const Zone &zones[], int dir, double price, double atr, Zone &out)
 {
    ResetZone(out);
    int n = ArraySize(zones), best = -1;
-   for(int pass = 0; pass < 2 && best < 0; pass++)
+   double bestRank = -1.0;
+   double prox = (InpPOIProxATR > 0.0) ? InpPOIProxATR : 3.0;
+
+   for(int k = 0; k < n; k++)
    {
-      double bestD = DBL_MAX;
-      for(int k = 0; k < n; k++)
-      {
-         if(zones[k].dir != dir || !PoiUsable(zones[k])) continue;
-         if(pass == 0 && !FirstRank(zones[k])) continue;
-         if(dir > 0 && zones[k].lo >= price) continue;
-         if(dir < 0 && zones[k].hi <= price) continue;
-         double d = MathAbs(zones[k].ce - price);
-         if(d < bestD){ bestD = d; best = k; }
-      }
+      if(zones[k].dir != dir || !PoiUsable(zones[k])) continue;
+      if(dir > 0 && zones[k].lo >= price) continue;
+      if(dir < 0 && zones[k].hi <= price) continue;
+      double d = 0.0;
+      if(price < zones[k].lo)      d = zones[k].lo - price;
+      else if(price > zones[k].hi) d = price - zones[k].hi;
+      double dATR = (atr > 0.0) ? d/atr : 0.0;
+      double rank = zones[k].score/(1.0 + dATR/prox);
+      if(rank > bestRank){ bestRank = rank; best = k; }
    }
    if(best < 0) return(false);
-   int chosen = best, bestRank = PoiRank(zones[chosen].type);
+
+   //--- a zone superposee et score au moins egal, le type le plus fort
+   //    prime : Breaker > SCOB > FVG > OB.
+   int chosen = best, upgType = PoiRank(zones[chosen].type), upg = -1;
    for(int k = 0; k < n; k++)
    {
       if(k == chosen || zones[k].dir != dir || !PoiUsable(zones[k])) continue;
       if(dir > 0 && zones[k].lo >= price) continue;
       if(dir < 0 && zones[k].hi <= price) continue;
-      if(FirstRank(zones[chosen]) && !FirstRank(zones[k])) continue;
-      if(zones[k].lo <= zones[chosen].hi && zones[k].hi >= zones[chosen].lo &&
-         PoiRank(zones[k].type) > bestRank){ best = k; bestRank = PoiRank(zones[k].type); }
+      if(zones[k].lo > zones[chosen].hi || zones[k].hi < zones[chosen].lo) continue;
+      if(zones[k].score < zones[chosen].score) continue;
+      if(PoiRank(zones[k].type) > upgType){ upgType = PoiRank(zones[k].type); upg = k; }
    }
+   if(upg >= 0) best = upg;
+
    out = zones[best];
    return(true);
 }
@@ -914,9 +1063,10 @@ bool AnalyzeTF(ENUM_TIMEFRAMES tf, double sig0, int wantBars, int minBars, doubl
                  c.eqlLvl, c.eqlCnt, c.eqlTaken);
 
    Zone zones[];
-   BuildPOI(r, total, atr, st, c.rangeLo, c.rangeHi, zones);
-   SelectPOI(zones,  1, refPrice, poiBuy);
-   SelectPOI(zones, -1, refPrice, poiSell);
+   BuildPOI(r, total, atr, st, ev, c.rangeLo, c.rangeHi, zones);
+   ApplyConfluence(zones);
+   SelectPOI(zones,  1, refPrice, atr, poiBuy);
+   SelectPOI(zones, -1, refPrice, atr, poiSell);
 
    c.ok = true;
    return(true);
@@ -971,7 +1121,7 @@ struct Eval
 {
    bool hasPOI, inPOI; int state;
    bool g1,g2,g3,g4,g5; int gates;
-   double entry, entryEff, sl, risk, riskATR, rr1, distATR;
+   double entry, entryEff, sl, risk, riskATR, rr1, distATR, score;
    double tp[3]; int ntp;
    string missing, poiName;
 };
@@ -981,12 +1131,12 @@ void EvalDirection(int dir, double bid, double spread, double stopsLvl, Eval &e)
    e.hasPOI=false; e.inPOI=false; e.state=ST_NO_POI;
    e.g1=false; e.g2=false; e.g3=false; e.g4=false; e.g5=false; e.gates=0;
    e.ntp=0; e.rr1=0; e.missing="-"; e.poiName="-";
-   e.entry=0; e.entryEff=0; e.sl=0; e.risk=0; e.riskATR=0; e.distATR=0;
+   e.entry=0; e.entryEff=0; e.sl=0; e.risk=0; e.riskATR=0; e.distATR=0; e.score=0;
 
    Zone z; ResetZone(z);
    if(dir > 0) z = g_poiBuy; else z = g_poiSell;
    if(!z.valid) return;
-   e.hasPOI=true; e.poiName=PoiName(z.type);
+   e.hasPOI=true; e.poiName=PoiName(z.type); e.score=z.score;
 
    double atr = g_d1.atr;
    double tol = InpPOITolATR*atr;
@@ -997,7 +1147,7 @@ void EvalDirection(int dir, double bid, double spread, double stopsLvl, Eval &e)
    double idmSide      = (dir > 0) ? g_d1.idmUp      : g_d1.idmDn;
    bool   idmSideTaken = (dir > 0) ? g_d1.idmUpTaken : g_d1.idmDnTaken;
    e.g2 = (idmSide > 0 && idmSideTaken);
-   e.g3 = (!z.mitig && z.imb && (z.type != POI_OB || z.score >= InpOBMinScore));
+   e.g3 = (!z.mitig && z.imb && z.score >= InpPOIMinScore);
    e.g4 = PosOKFor(dir, z.posPct, g_d1.expansion);
    e.g5 = ((g_h4.ok && g_h4.lastDir == dir && g_h4.lastAge >= 0 && g_h4.lastAge <= InpTriggerMaxAge) ||
            (g_h1.ok && g_h1.lastDir == dir && g_h1.lastAge >= 0 && g_h1.lastAge <= InpTriggerMaxAge));
@@ -1151,7 +1301,7 @@ void BuildSymbolList()
       g_rows[n].dir = 0; g_rows[n].hasPlan = false;
       g_rows[n].entry=0; g_rows[n].sl=0; g_rows[n].tp1=0; g_rows[n].rr=0;
       g_rows[n].lots=0; g_rows[n].riskReal=0; g_rows[n].distATR=0;
-      g_rows[n].riskATR=0; g_rows[n].gates=0; g_rows[n].volDig=2;
+      g_rows[n].riskATR=0; g_rows[n].gates=0; g_rows[n].volDig=2; g_rows[n].score=0;
       g_rows[n].poiName="-"; g_rows[n].missing="-"; g_rows[n].note="en attente";
       g_rows[n].lotWarn="";
       g_rows[n].updated = 0; g_rows[n].everScanned = false;
@@ -1351,6 +1501,7 @@ void ScanOne(int idx)
    g_rows[idx].distATR  = e.distATR;
    g_rows[idx].riskATR  = e.riskATR;
    g_rows[idx].gates    = e.gates;
+   g_rows[idx].score    = e.score;
    g_rows[idx].volDig   = volDig;
    g_rows[idx].lotWarn  = lotWarn;
    g_rows[idx].poiName  = e.poiName;
@@ -1449,8 +1600,8 @@ void SortOrder()
 //+------------------------------------------------------------------+
 string TableHeader(bool full)
 {
-   string s = StringFormat("%-28s %-9s %-5s %-8s %-12s %-12s %-12s %6s %6s %6s  ",
-                "SYMBOLE","ETAT","SENS","POI","ENTREE","SL","TP1","R:R","dATR","PORTES");
+   string s = StringFormat("%-28s %-9s %-5s %-8s %5s %-12s %-12s %-12s %6s %6s %6s  ",
+                "SYMBOLE","ETAT","SENS","POI","SCORE","ENTREE","SL","TP1","R:R","dATR","PORTES");
    if(full) s += StringFormat("%9s %7s %6s  ", "LOTS", "RISQUE", "SLatr");
    s += "MANQUE\n";
    return(s);
@@ -1483,10 +1634,11 @@ string BuildTable(bool full, int &nHot, int &nReady)
          s += StringFormat("%-28s %-9s  %s\n", Fit(g_rows[k].sym,28), "...", g_rows[k].note);
          shown++; continue;
       }
-      string row = StringFormat("%-28s %-9s %-5s %-8s %-12s %-12s %-12s %6.2f %6.2f %6s  ",
+      string row = StringFormat("%-28s %-9s %-5s %-8s %5s %-12s %-12s %-12s %6.2f %6.2f %6s  ",
              Fit(g_rows[k].sym,28), StateTag(g_rows[k].state),
              (g_rows[k].dir > 0 ? "ACHAT" : (g_rows[k].dir < 0 ? "VENTE" : "-")),
              Fit(g_rows[k].poiName,8),
+             (g_rows[k].score > 0 ? DoubleToString(g_rows[k].score,2) : "-"),
              (g_rows[k].hasPlan ? P(g_rows[k].entry) : "-"),
              (g_rows[k].hasPlan ? P(g_rows[k].sl)    : "-"),
              (g_rows[k].tp1 > 0 ? P(g_rows[k].tp1)   : "-"),
@@ -1582,7 +1734,7 @@ void OnTimerWork()
 //+------------------------------------------------------------------+
 int OnInit()
 {
-   g_rule = Rule(132);
+   g_rule = Rule(140);
    ArrayResize(g_alertMsg, 0);
    g_lastWrite = 0;
    BuildSymbolList();

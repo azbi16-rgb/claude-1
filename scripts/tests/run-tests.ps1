@@ -183,6 +183,36 @@ Test-Case 'lecture seule : aucun envoi d ordre' {
     }
 }
 
+Test-Case 'le score d un POI n est pas une constante' {
+    # Tout FVG valait 1.00 d office, sans etre regarde : 227 des 309 POI
+    # retenus sur un scan reel etaient des FVG, dont 74 trop minces pour
+    # porter un stop.
+    # Le plafonnement « si score > 1 alors 1 » est legitime : on cible le
+    # motif reellement supprime, l affectation seche suivie de la validation.
+    if ($mq5 -match 'score\s*=\s*1\.0\s*;\s*\w+\.valid') {
+        throw 'score constant encore attribue a la construction'
+    }
+    # 1 definition + 7 sites de construction (2 OB, 2 Breaker, 2 FVG, 1 SCOB)
+    $n = ([regex]::Matches($mq5, 'ScoreZone\s*\(')).Count
+    if ($n -lt 8) { throw "bareme unique pas applique partout : $n occurrences sur 8" }
+}
+
+Test-Case 'le seuil d epaisseur se deduit du placement du stop' {
+    # Il n est pas choisi : l entree etant au milieu de la zone,
+    # risque = epaisseur/2 + tampon. Le risque ne depasse donc le plancher
+    # qu a partir de 2 x (InpSLMinATR - InpSLBufferATR).
+    if ($mq5 -notmatch '2\.0\s*\*\s*\(\s*InpSLMinATR\s*-\s*InpSLBufferATR\s*\)') {
+        throw 'seuil d epaisseur code en dur au lieu d etre deduit'
+    }
+}
+
+Test-Case 'le choix du POI arbitre qualite et distance' {
+    # L ancienne selection prenait la plus proche sans regarder le score.
+    if ($mq5 -notmatch 'rank\s*=\s*zones\[k\]\.score\s*/') {
+        throw 'selection par score / distance absente'
+    }
+}
+
 Test-Case 'la valeur du point n est pas ecrasee par la taille de contrat' {
     # SYMBOL_TRADE_TICK_VALUE est deja exprime dans la devise du compte :
     # tv/ts est donc juste, conversion comprise. Le repli sur

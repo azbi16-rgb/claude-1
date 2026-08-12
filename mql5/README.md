@@ -226,6 +226,90 @@ Trancher déplacerait BOS, CHoCH, IDM, dealing range et POI sur tous les
 symboles et tous les timeframes. Le comportement d'origine est donc **conservé
 tel quel**, et la question documentée dans le code.
 
+## Version 1.20 — détection de POI
+
+Trois constats mesurés sur un scan réel de 309 symboles :
+
+| Constat | Chiffre |
+| --- | --- |
+| Monoculture de FVG | 227 / 309 POI retenus (73 %) |
+| Stop dicté par le plancher, pas par la zone | 94 / 309 (30 %), dont 74 FVG |
+| SCOB jamais retenu | 0 / 309 |
+
+Cause : tout FVG recevait un score **constant de 1,00** sans être regardé, il
+s'en génère des centaines sur 250 bougies, et `SelectPOI` prenait simplement
+**la plus proche** — le score était ignoré à l'intérieur d'une classe de rang.
+D'où des micro-zones de 0,1 ATR : l'entrée étant au milieu de la zone, une zone
+mince écrase le stop sur `InpSLMinATR` et le R:R affiché ne mesure plus la
+zone, il mesure le plancher.
+
+### Un barème unique, pour tous les types
+
+| Composante | Poids | Ce qu'elle mesure |
+| --- | --- | --- |
+| base | 0,20 | la zone existe et n'a pas été mitigée |
+| imbalance | 0,20 | déséquilibre — sans lui, simple chevauchement |
+| liquidité prise | 0,15 | la zone s'est formée après un balayage |
+| **cassure de structure** | 0,20 | la zone a **produit** un BOS |
+| **épaisseur** | 0,15 | seuil déduit, voir ci-dessous |
+| **fraîcheur** | 0,10 | plein jusqu'à 20 bougies, nul à 120 |
+| **confluence** | +0,10 | zones d'un autre type superposées |
+
+Le signal de cassure existait déjà dans le code d'origine (`BreakAfter`) mais
+n'était jamais relu. C'est la trace la plus parlante : elle sépare une zone que
+le prix a traversée d'une zone d'où le marché est reparti en cassant la
+structure.
+
+**Le seuil d'épaisseur n'est pas choisi, il se déduit.** L'entrée est au milieu
+de la zone et le stop au-delà du bord opposé plus le tampon, donc
+`risque = épaisseur/2 + tampon`. Le risque ne dépasse le plancher qu'à partir
+de `2 × (InpSLMinATR − InpSLBufferATR)`, soit **0,70 ATR** par défaut. En
+dessous, le R:R est arithmétique et non structurel. Modifier `InpSLMinATR` ou
+`InpSLBufferATR` déplace le seuil automatiquement.
+
+Scores obtenus sur des profils représentatifs :
+
+| Profil | Score | P3 |
+| --- | --- | --- |
+| FVG 0,10 ATR, aucune trace, 5 bougies | 0,52 | fermée |
+| FVG 0,10 ATR, aucune trace, 90 bougies | 0,45 | fermée |
+| OB sans imbalance, 40 bougies | 0,56 | fermée |
+| FVG 0,80 ATR, aucune trace, 10 bougies | 0,65 | ouverte |
+| FVG 0,30 ATR, liquidité prise | 0,71 | ouverte |
+| SCOB frais | 0,75 | ouverte |
+| OB épais, liquidité + BOS | 1,00 | ouverte |
+
+### FVG partiellement comblé
+
+Le prix entre dans un FVG haussier par le haut. Ce qui reste exploitable est la
+part **intacte**, pas la largeur d'origine. L'ancienne version gardait la zone
+entière jusqu'au toucher du milieu, puis la jetait d'un coup : entrée fausse
+avant, zone perdue après. Le résidu est maintenant conservé et laissé maigrir —
+le score d'épaisseur se charge de le déclasser.
+
+### Sélection : qualité contre distance
+
+`rang = score / (1 + distance_ATR / InpPOIProxATR)`
+
+Une zone deux fois plus loin doit être deux fois meilleure. La distance se
+mesure au **bord** de la zone, nulle si le prix est dedans : une zone large ne
+doit pas être pénalisée pour sa largeur. À zone superposée et score au moins
+égal, le type le plus fort prime toujours (Breaker > SCOB > FVG > OB).
+
+### Conséquences
+
+- Une colonne **`SCORE`** apparaît dans le tableau : c'est le réglage à
+  surveiller.
+- **P3 devient une vraie porte.** Elle ne pouvait quasiment pas se fermer
+  auparavant (0 fois sur 24 `DANS/NON`) puisque `SelectPOI` garantissait déjà
+  ses conditions. Elle s'applique désormais à tous les types via le score.
+  Attendez-vous à **moins** de `ARME` et de `PRET`, et à ce qu'ils soient
+  meilleurs. `InpPOIMinScore` règle la sévérité.
+- `InpOBMinScore` est remplacé par **`InpPOIMinScore`** (0,60) : il ne
+  concernait que les OB, il concerne maintenant tous les types.
+- Aucun symbole ne perd son POI : `PoiUsable` n'applique pas de seuil de score,
+  seul P3 le fait. Un POI faible reste affiché, avec son score et P3 fermée.
+
 ## Réglages conseillés
 
 | Paramètre | Défaut | Note |
@@ -235,6 +319,8 @@ tel quel**, et la question documentée dans le code.
 | `InpShowOnlyHot` | `false` | à `true`, l'écran ne garde que PRET / ARME / DECLENCHE |
 | `InpMinRR` | 3.0 | mesuré sur la cible la **plus proche**, pas la finale |
 | `InpSLClearSwing` | `false` | à `true`, stops nettement plus larges et R:R plus bas |
+| `InpPOIMinScore` | 0.60 | sévérité de P3 ; baisser à 0.50 pour plus de candidats |
+| `InpPOIProxATR` | 3.00 | distance à laquelle un POI vaut moitié moins |
 
 ## Vérification
 
