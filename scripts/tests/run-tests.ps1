@@ -183,14 +183,27 @@ Test-Case 'lecture seule : aucun envoi d ordre' {
     }
 }
 
-Test-Case 'le filtre d affichage sait ne montrer que les DECLENCHE' {
-    if ($mq5 -notmatch 'AFF_DECLENCHE') { throw 'mode DECLENCHE absent' }
+Test-Case 'le filtre sait isoler un etat SEUL, pas seulement un seuil' {
     if ($mq5 -match 'InpShowOnlyHot') { throw 'ancien booleen toujours present' }
-    if ($mq5 -notmatch 'state\s*<\s*minEtat') { throw 'filtre non applique au tableau' }
+    foreach ($m in 'AFF_PRET_SEUL', 'AFF_ARME_SEUL', 'AFF_DECLENCHE', 'AFF_DANS_SEUL') {
+        if ($mq5 -notmatch $m) { throw "mode $m absent" }
+    }
+    # Un seuil ne peut pas exprimer « cet etat et lui seul » : il faut une
+    # egalite. PRET seul et PRET-et-mieux repondent a deux usages differents.
+    if ($mq5 -notmatch 'st\s*==\s*ST_READY') { throw 'PRET seul non exprimable' }
+    if ($mq5 -notmatch '!EtatAffiche\(') { throw 'filtre non applique au tableau' }
     # Un tableau vide doit dire POURQUOI il est vide, sinon l outil a l air casse.
     if ($mq5 -notmatch 'masques par le filtre') {
         throw 'un tableau vide par filtrage n annonce pas ce qu il masque'
     }
+}
+
+Test-Case 'les valeurs de l enum de filtrage restent stables' {
+    # Renumeroter AFF_DECLENCHE aurait bascule en silence un reglage deja
+    # enregistre vers un autre mode.
+    if ($mq5 -notmatch 'AFF_DECLENCHE\s*=\s*3') { throw 'AFF_DECLENCHE a change de valeur' }
+    if ($mq5 -notmatch 'AFF_PRET_PLUS\s*=\s*1') { throw 'AFF_PRET_PLUS a change de valeur' }
+    if ($mq5 -notmatch 'AFF_ARME_PLUS\s*=\s*2') { throw 'AFF_ARME_PLUS a change de valeur' }
 }
 
 Test-Case 'le score d un POI n est pas une constante' {

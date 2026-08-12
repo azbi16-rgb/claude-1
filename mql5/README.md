@@ -312,14 +312,45 @@ doit pas être pénalisée pour sa largeur. À zone superposée et score au moin
 
 ## Version 1.30 — filtre d'affichage
 
-`InpShowOnlyHot` (booléen) devient `InpFiltre`, à quatre positions :
+`InpShowOnlyHot` (booléen) devient `InpFiltre` :
 
 | Valeur | Le tableau montre |
 | --- | --- |
 | `AFF_TOUT` | tout (défaut) |
-| `AFF_PRET_PLUS` | PRET, ARME, DECLENCHE |
-| `AFF_ARME_PLUS` | ARME et DECLENCHE |
-| `AFF_DECLENCHE` | **DECLENCHE uniquement — exécutable maintenant** |
+| `AFF_PRET_PLUS` | PRET + ARME + DECLENCHE |
+| `AFF_ARME_PLUS` | ARME + DECLENCHE |
+| `AFF_PRET_SEUL` | **PRET uniquement** — plans complets en attente de prix |
+| `AFF_ARME_SEUL` | **ARME uniquement** — prix dans la zone |
+| `AFF_DECLENCHE` | **DECLENCHE uniquement** — exécutable maintenant |
+| `AFF_DANS_SEUL` | **DANS/NON uniquement** — le protocole refuse et dit pourquoi |
+
+Les modes « seul » et les modes « + » répondent à deux usages différents : le
+premier construit une liste de niveaux à mettre sous alerte, le second surveille
+tout ce qui est déjà jouable. Un simple seuil ne pouvait exprimer que le second.
+
+Les valeurs numériques de l'enum sont figées : renuméroter aurait basculé en
+silence un réglage déjà enregistré vers un autre mode. Un test le vérifie.
+
+### En mode `AFF_PRET_SEUL`
+
+C'est le mode « carnet de niveaux » : chaque ligne est un plan complet dont il
+ne manque que la venue du prix, avec son entrée, son stop, sa cible et sa
+distance en `dATR`.
+
+⚠️ **Un symbole disparaît de l'écran au moment où le prix arrive** — il passe
+en `ARME`, donc hors du filtre. C'est exactement l'instant qui t'intéresse.
+Garde donc les alertes ouvertes :
+
+```ini
+InpFiltre        = AFF_PRET_SEUL
+InpAlertOnReady  = true    ; un nouveau plan est pret
+InpAlertOnArm    = true    ; le prix vient d'entrer dans la zone
+InpAlertOnFire   = true
+```
+
+Les compteurs de l'en-tête (`DECLENCHE : n | ARME : n | PRET : n`) restent
+complets quel que soit le filtre : tu vois toujours le compteur `PRET` baisser
+et `ARME` monter.
 
 Le filtre s'applique à l'**écran et au fichier**. Les compteurs de l'en-tête
 restent complets (`DECLENCHE : 0 | ARME : 1 | PRET : 9`) et un tableau vide dit
@@ -364,7 +395,7 @@ Si les DECLENCHE restent trop rares après la mise à jour, le levier est
 | --- | --- | --- |
 | `InpMinBarsW1` | 24 | débloque les instruments de moins de 14 mois |
 | `InpFilterExclude` | `""` | mettre `micro` supprime les doublons `XXXmicro` |
-| `InpFiltre` | `AFF_TOUT` | `AFF_DECLENCHE` = uniquement ce qui est exécutable |
+| `InpFiltre` | `AFF_TOUT` | `AFF_PRET_SEUL` = carnet de niveaux ; `AFF_DECLENCHE` = exécutable |
 | `InpMinRR` | 3.0 | mesuré sur la cible la **plus proche**, pas la finale |
 | `InpSLClearSwing` | `false` | à `true`, stops nettement plus larges et R:R plus bas |
 | `InpPOIMinScore` | 0.60 | sévérité de P3 ; baisser à 0.50 pour plus de candidats |

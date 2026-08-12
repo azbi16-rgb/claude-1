@@ -59,7 +59,7 @@
 //  LECTURE SEULE. Aucun ordre n'est jamais envoye.
 //+------------------------------------------------------------------+
 #property copyright "SMC AZBI"
-#property version   "1.30"
+#property version   "1.31"
 #property description "Scanner multi-instruments : detecte sur TOUTE la cote du broker les symboles dont le POI DAILY est deja arme (P1-P4 ouvertes, R:R valide) et ceux dont le declencheur vient de tomber. Incremental, lecture seule."
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -123,9 +123,12 @@ input bool    InpVetoAntiSpike = true;  // Veto : jamais contre le sens du spike
 enum ENUM_FILTRE
 {
    AFF_TOUT      = 0,   // Tout
-   AFF_PRET_PLUS = 1,   // PRET, ARME et DECLENCHE
-   AFF_ARME_PLUS = 2,   // ARME et DECLENCHE
-   AFF_DECLENCHE = 3    // DECLENCHE uniquement - executable maintenant
+   AFF_PRET_PLUS = 1,   // PRET + ARME + DECLENCHE
+   AFF_ARME_PLUS = 2,   // ARME + DECLENCHE
+   AFF_PRET_SEUL = 4,   // PRET uniquement - plans complets en attente de prix
+   AFF_ARME_SEUL = 5,   // ARME uniquement - prix dans la zone
+   AFF_DECLENCHE = 3,   // DECLENCHE uniquement - executable maintenant
+   AFF_DANS_SEUL = 6    // DANS/NON uniquement - le protocole refuse, il dit pourquoi
 };
 input int     InpShowRows      = 18;    // Lignes affichees sur le graphique
 input ENUM_FILTRE InpFiltre    = AFF_TOUT; // Ce que le tableau affiche
@@ -1616,14 +1619,26 @@ void SortOrder()
    }
 }
 
-//  Etat minimum affiche, selon le filtre choisi.
-int MinStateAffiche()
+//  Cette ligne doit-elle etre affichee ? Un simple seuil ne suffisait pas :
+//  il ne savait dire que "a partir de tel etat", jamais "cet etat et lui
+//  seul". Or PRET seul et PRET-et-mieux repondent a deux usages differents :
+//  le premier construit une liste de niveaux a mettre sous alerte, le second
+//  surveille tout ce qui est deja jouable.
+bool EtatAffiche(int st)
 {
-   if(InpFiltre == AFF_DECLENCHE) return(ST_FIRED);
-   if(InpFiltre == AFF_ARME_PLUS) return(ST_ARMED);
-   if(InpFiltre == AFF_PRET_PLUS) return(ST_READY);
-   return(ST_NODATA);
+   switch(InpFiltre)
+   {
+      case AFF_PRET_PLUS: return(st >= ST_READY);
+      case AFF_ARME_PLUS: return(st >= ST_ARMED);
+      case AFF_PRET_SEUL: return(st == ST_READY);
+      case AFF_ARME_SEUL: return(st == ST_ARMED);
+      case AFF_DECLENCHE: return(st == ST_FIRED);
+      case AFF_DANS_SEUL: return(st == ST_IN_NOTARM);
+   }
+   return(true);                       // AFF_TOUT
 }
+
+bool FiltreActif(){ return(InpFiltre != AFF_TOUT); }
 
 void CountStates(int &nFired, int &nArmed, int &nReady)
 {
@@ -1649,7 +1664,6 @@ string TableHeader(bool full)
 string BuildTable(bool full)
 {
    int n = ArraySize(g_order);
-   int minEtat = MinStateAffiche();
    string s = TableHeader(full);
    s += g_rule + "\n";
 
@@ -1659,7 +1673,7 @@ string BuildTable(bool full)
    {
       int k = g_order[i];
       if(!g_rows[k].everScanned && g_rows[k].note == "en attente") continue;
-      if(g_rows[k].state < minEtat) continue;
+      if(!EtatAffiche(g_rows[k].state)) continue;
       g_dig = (int)SymbolInfoInteger(g_rows[k].sym, SYMBOL_DIGITS);
       if(g_rows[k].note != "")
       {
@@ -1691,7 +1705,7 @@ string BuildTable(bool full)
    }
    if(shown == 0)
    {
-      if(minEtat > ST_NODATA)
+      if(FiltreActif())
       {
          int nf, na, nr; CountStates(nf, na, nr);
          s += StringFormat("  (rien a ce niveau pour l'instant - masques par le filtre : %d DECLENCHE, %d ARME, %d PRET)\n",
