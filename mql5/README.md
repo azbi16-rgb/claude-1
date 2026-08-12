@@ -310,13 +310,61 @@ doit pas être pénalisée pour sa largeur. À zone superposée et score au moin
 - Aucun symbole ne perd son POI : `PoiUsable` n'applique pas de seuil de score,
   seul P3 le fait. Un POI faible reste affiché, avec son score et P3 fermée.
 
+## Version 1.30 — filtre d'affichage
+
+`InpShowOnlyHot` (booléen) devient `InpFiltre`, à quatre positions :
+
+| Valeur | Le tableau montre |
+| --- | --- |
+| `AFF_TOUT` | tout (défaut) |
+| `AFF_PRET_PLUS` | PRET, ARME, DECLENCHE |
+| `AFF_ARME_PLUS` | ARME et DECLENCHE |
+| `AFF_DECLENCHE` | **DECLENCHE uniquement — exécutable maintenant** |
+
+Le filtre s'applique à l'**écran et au fichier**. Les compteurs de l'en-tête
+restent complets (`DECLENCHE : 0 | ARME : 1 | PRET : 9`) et un tableau vide dit
+ce qu'il masque, au lieu de laisser croire que l'outil ne trouve rien.
+
+Nouvelle colonne **`DECL`** : d'où vient le déclencheur et depuis combien de
+bougies (`H1 2b`, `H4 9b`, `H4 3b+` si les deux). À l'exécution, un BOS H1 de
+2 bougies et un BOS H4 de 9 ne se jouent pas de la même façon — le second a
+déjà consommé une partie du mouvement.
+
+### En mode `AFF_DECLENCHE`, l'alerte compte plus que l'écran
+
+`DECLENCHE` est un état bref. Le tableau sera vide la plupart du temps, ce qui
+est normal et non un dysfonctionnement. Réglage cohérent :
+
+```ini
+InpFiltre        = AFF_DECLENCHE
+InpAlertOnFire   = true
+InpAlertOnArm    = false
+InpAlertOnReady  = false
+```
+
+### Pourquoi il n'y avait aucun DECLENCHE dans les scans
+
+Mesuré sur 209 lignes : le déclencheur P5 est ouvert sur **65 d'entre elles
+(31 %)** — il n'est donc pas rare. Six lignes avaient même les cinq portes
+ouvertes. Aucune n'était bloquée par la structure : toutes l'étaient par le
+R:R ou par l'absence de cible.
+
+La plus proche du but, HKDJPY, était dans sa zone avec 5/5 mais affichait
+`SLatr 8.73` — un stop de 8,7 ATR. À cette largeur, plus aucune cible ne passe
+le filtre « au moins 0,9 R », d'où `no-cible`. C'est l'élargissement de stop de
+la 1.10, désactivé par défaut depuis la 1.11 : **le build en cause supprimait
+lui-même les DECLENCHE.**
+
+Si les DECLENCHE restent trop rares après la mise à jour, le levier est
+`InpMinRR`, qui s'applique à **TP1** — la cible la plus proche, pas la finale.
+
 ## Réglages conseillés
 
 | Paramètre | Défaut | Note |
 | --- | --- | --- |
 | `InpMinBarsW1` | 24 | débloque les instruments de moins de 14 mois |
 | `InpFilterExclude` | `""` | mettre `micro` supprime les doublons `XXXmicro` |
-| `InpShowOnlyHot` | `false` | à `true`, l'écran ne garde que PRET / ARME / DECLENCHE |
+| `InpFiltre` | `AFF_TOUT` | `AFF_DECLENCHE` = uniquement ce qui est exécutable |
 | `InpMinRR` | 3.0 | mesuré sur la cible la **plus proche**, pas la finale |
 | `InpSLClearSwing` | `false` | à `true`, stops nettement plus larges et R:R plus bas |
 | `InpPOIMinScore` | 0.60 | sévérité de P3 ; baisser à 0.50 pour plus de candidats |

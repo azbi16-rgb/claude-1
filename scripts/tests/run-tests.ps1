@@ -183,6 +183,16 @@ Test-Case 'lecture seule : aucun envoi d ordre' {
     }
 }
 
+Test-Case 'le filtre d affichage sait ne montrer que les DECLENCHE' {
+    if ($mq5 -notmatch 'AFF_DECLENCHE') { throw 'mode DECLENCHE absent' }
+    if ($mq5 -match 'InpShowOnlyHot') { throw 'ancien booleen toujours present' }
+    if ($mq5 -notmatch 'state\s*<\s*minEtat') { throw 'filtre non applique au tableau' }
+    # Un tableau vide doit dire POURQUOI il est vide, sinon l outil a l air casse.
+    if ($mq5 -notmatch 'masques par le filtre') {
+        throw 'un tableau vide par filtrage n annonce pas ce qu il masque'
+    }
+}
+
 Test-Case 'le score d un POI n est pas une constante' {
     # Tout FVG valait 1.00 d office, sans etre regarde : 227 des 309 POI
     # retenus sur un scan reel etaient des FVG, dont 74 trop minces pour

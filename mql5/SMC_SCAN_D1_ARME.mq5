@@ -59,7 +59,7 @@
 //  LECTURE SEULE. Aucun ordre n'est jamais envoye.
 //+------------------------------------------------------------------+
 #property copyright "SMC AZBI"
-#property version   "1.20"
+#property version   "1.30"
 #property description "Scanner multi-instruments : detecte sur TOUTE la cote du broker les symboles dont le POI DAILY est deja arme (P1-P4 ouvertes, R:R valide) et ceux dont le declencheur vient de tomber. Incremental, lecture seule."
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -117,8 +117,18 @@ input double  InpMinRR         = 3.0;   // R:R plancher apres spread
 input double  InpMaxSpreadATR  = 0.15;  // Rejet si spread > (x ATR D1)
 input bool    InpVetoAntiSpike = true;  // Veto : jamais contre le sens du spike (Boom/Crash/DEX/Skew)
 //--- Sorties
+//    Le filtre s'applique a l'ECRAN ET AU FICHIER. Les compteurs de l'en-tete
+//    restent complets : ce qui est masque est toujours annonce, jamais perdu
+//    en silence.
+enum ENUM_FILTRE
+{
+   AFF_TOUT      = 0,   // Tout
+   AFF_PRET_PLUS = 1,   // PRET, ARME et DECLENCHE
+   AFF_ARME_PLUS = 2,   // ARME et DECLENCHE
+   AFF_DECLENCHE = 3    // DECLENCHE uniquement - executable maintenant
+};
 input int     InpShowRows      = 18;    // Lignes affichees sur le graphique
-input bool    InpShowOnlyHot   = false; // N'afficher que PRET / ARME / DECLENCHE
+input ENUM_FILTRE InpFiltre    = AFF_TOUT; // Ce que le tableau affiche
 input bool    InpAlertOnReady  = false; // Alerte au passage a PRET
 input bool    InpAlertOnArm    = true;  // Alerte au passage a ARME
 input bool    InpAlertOnFire   = true;  // Alerte au passage a DECLENCHE
@@ -210,7 +220,7 @@ struct ScanRow
    bool     hasPlan;
    double   entry, sl, tp1, rr, lots, riskReal, distATR, riskATR, score;
    int      gates, volDig;
-   string   poiName, missing, note, lotWarn;
+   string   poiName, missing, note, lotWarn, trigTag;
    datetime updated;
    bool     everScanned;     // une ligne a deja ete produite pour ce symbole
    bool     hasVerdict;      // les portes ont deja ete evaluees au moins une fois
@@ -1123,14 +1133,14 @@ struct Eval
    bool g1,g2,g3,g4,g5; int gates;
    double entry, entryEff, sl, risk, riskATR, rr1, distATR, score;
    double tp[3]; int ntp;
-   string missing, poiName;
+   string missing, poiName, trigTag;
 };
 
 void EvalDirection(int dir, double bid, double spread, double stopsLvl, Eval &e)
 {
    e.hasPOI=false; e.inPOI=false; e.state=ST_NO_POI;
    e.g1=false; e.g2=false; e.g3=false; e.g4=false; e.g5=false; e.gates=0;
-   e.ntp=0; e.rr1=0; e.missing="-"; e.poiName="-";
+   e.ntp=0; e.rr1=0; e.missing="-"; e.poiName="-"; e.trigTag="-";
    e.entry=0; e.entryEff=0; e.sl=0; e.risk=0; e.riskATR=0; e.distATR=0; e.score=0;
 
    Zone z; ResetZone(z);
@@ -1149,8 +1159,16 @@ void EvalDirection(int dir, double bid, double spread, double stopsLvl, Eval &e)
    e.g2 = (idmSide > 0 && idmSideTaken);
    e.g3 = (!z.mitig && z.imb && z.score >= InpPOIMinScore);
    e.g4 = PosOKFor(dir, z.posPct, g_d1.expansion);
-   e.g5 = ((g_h4.ok && g_h4.lastDir == dir && g_h4.lastAge >= 0 && g_h4.lastAge <= InpTriggerMaxAge) ||
-           (g_h1.ok && g_h1.lastDir == dir && g_h1.lastAge >= 0 && g_h1.lastAge <= InpTriggerMaxAge));
+   bool t4 = (g_h4.ok && g_h4.lastDir == dir && g_h4.lastAge >= 0 && g_h4.lastAge <= InpTriggerMaxAge);
+   bool t1 = (g_h1.ok && g_h1.lastDir == dir && g_h1.lastAge >= 0 && g_h1.lastAge <= InpTriggerMaxAge);
+   e.g5 = (t4 || t1);
+   //--- d'ou vient le declencheur, et depuis combien de bougies. A
+   //    l'execution, un BOS H1 de 2 bougies et un BOS H4 de 9 ne se
+   //    jouent pas de la meme facon : le premier est chaud, le second
+   //    a deja consomme une partie du mouvement.
+   if(t4)      e.trigTag = StringFormat("H4 %db%s", g_h4.lastAge, (t1 ? "+" : ""));
+   else if(t1) e.trigTag = StringFormat("H1 %db", g_h1.lastAge);
+   else        e.trigTag = "-";
    e.gates = (e.g1?1:0)+(e.g2?1:0)+(e.g3?1:0)+(e.g4?1:0)+(e.g5?1:0);
 
    double buffer = MathMax(InpSLBufferATR*atr, MathMax(3.0*spread, stopsLvl));
@@ -1303,7 +1321,7 @@ void BuildSymbolList()
       g_rows[n].lots=0; g_rows[n].riskReal=0; g_rows[n].distATR=0;
       g_rows[n].riskATR=0; g_rows[n].gates=0; g_rows[n].volDig=2; g_rows[n].score=0;
       g_rows[n].poiName="-"; g_rows[n].missing="-"; g_rows[n].note="en attente";
-      g_rows[n].lotWarn="";
+      g_rows[n].lotWarn=""; g_rows[n].trigTag="-";
       g_rows[n].updated = 0; g_rows[n].everScanned = false;
       g_rows[n].hasVerdict = false; g_rows[n].tries = 0;
    }
@@ -1504,6 +1522,7 @@ void ScanOne(int idx)
    g_rows[idx].score    = e.score;
    g_rows[idx].volDig   = volDig;
    g_rows[idx].lotWarn  = lotWarn;
+   g_rows[idx].trigTag  = e.trigTag;
    g_rows[idx].poiName  = e.poiName;
    g_rows[idx].missing  = e.missing;
    g_rows[idx].note     = "";
@@ -1597,27 +1616,40 @@ void SortOrder()
    }
 }
 
+//  Etat minimum affiche, selon le filtre choisi.
+int MinStateAffiche()
+{
+   if(InpFiltre == AFF_DECLENCHE) return(ST_FIRED);
+   if(InpFiltre == AFF_ARME_PLUS) return(ST_ARMED);
+   if(InpFiltre == AFF_PRET_PLUS) return(ST_READY);
+   return(ST_NODATA);
+}
+
+void CountStates(int &nFired, int &nArmed, int &nReady)
+{
+   nFired = 0; nArmed = 0; nReady = 0;
+   for(int i = 0; i < ArraySize(g_rows); i++)
+   {
+      if(g_rows[i].state == ST_FIRED)      nFired++;
+      else if(g_rows[i].state == ST_ARMED) nArmed++;
+      else if(g_rows[i].state == ST_READY) nReady++;
+   }
+}
+
 //+------------------------------------------------------------------+
 string TableHeader(bool full)
 {
-   string s = StringFormat("%-28s %-9s %-5s %-8s %5s %-12s %-12s %-12s %6s %6s %6s  ",
-                "SYMBOLE","ETAT","SENS","POI","SCORE","ENTREE","SL","TP1","R:R","dATR","PORTES");
+   string s = StringFormat("%-28s %-9s %-5s %-8s %5s %-12s %-12s %-12s %6s %6s %6s %-7s  ",
+                "SYMBOLE","ETAT","SENS","POI","SCORE","ENTREE","SL","TP1","R:R","dATR","PORTES","DECL");
    if(full) s += StringFormat("%9s %7s %6s  ", "LOTS", "RISQUE", "SLatr");
    s += "MANQUE\n";
    return(s);
 }
 
-string BuildTable(bool full, int &nHot, int &nReady)
+string BuildTable(bool full)
 {
    int n = ArraySize(g_order);
-   nHot = 0; nReady = 0;
-   for(int i = 0; i < n; i++)
-   {
-      int k = g_order[i];
-      if(g_rows[k].state >= ST_ARMED) nHot++;
-      else if(g_rows[k].state == ST_READY) nReady++;
-   }
-
+   int minEtat = MinStateAffiche();
    string s = TableHeader(full);
    s += g_rule + "\n";
 
@@ -1627,14 +1659,14 @@ string BuildTable(bool full, int &nHot, int &nReady)
    {
       int k = g_order[i];
       if(!g_rows[k].everScanned && g_rows[k].note == "en attente") continue;
-      if(InpShowOnlyHot && !full && g_rows[k].state < ST_READY) continue;
+      if(g_rows[k].state < minEtat) continue;
       g_dig = (int)SymbolInfoInteger(g_rows[k].sym, SYMBOL_DIGITS);
       if(g_rows[k].note != "")
       {
          s += StringFormat("%-28s %-9s  %s\n", Fit(g_rows[k].sym,28), "...", g_rows[k].note);
          shown++; continue;
       }
-      string row = StringFormat("%-28s %-9s %-5s %-8s %5s %-12s %-12s %-12s %6.2f %6.2f %6s  ",
+      string row = StringFormat("%-28s %-9s %-5s %-8s %5s %-12s %-12s %-12s %6.2f %6.2f %6s %-7s  ",
              Fit(g_rows[k].sym,28), StateTag(g_rows[k].state),
              (g_rows[k].dir > 0 ? "ACHAT" : (g_rows[k].dir < 0 ? "VENTE" : "-")),
              Fit(g_rows[k].poiName,8),
@@ -1643,7 +1675,7 @@ string BuildTable(bool full, int &nHot, int &nReady)
              (g_rows[k].hasPlan ? P(g_rows[k].sl)    : "-"),
              (g_rows[k].tp1 > 0 ? P(g_rows[k].tp1)   : "-"),
              g_rows[k].rr, g_rows[k].distATR,
-             StringFormat("%d/5", g_rows[k].gates));
+             StringFormat("%d/5", g_rows[k].gates), g_rows[k].trigTag);
       if(full)
          row += StringFormat("%9s %7s %6s  ",
                   (g_rows[k].lots > 0 ? DoubleToString(g_rows[k].lots, g_rows[k].volDig) : "-"),
@@ -1657,7 +1689,16 @@ string BuildTable(bool full, int &nHot, int &nReady)
       s += row;
       shown++;
    }
-   if(shown == 0) s += "  (aucune ligne a afficher pour l'instant)\n";
+   if(shown == 0)
+   {
+      if(minEtat > ST_NODATA)
+      {
+         int nf, na, nr; CountStates(nf, na, nr);
+         s += StringFormat("  (rien a ce niveau pour l'instant - masques par le filtre : %d DECLENCHE, %d ARME, %d PRET)\n",
+                nf, na, nr);
+      }
+      else s += "  (aucune ligne a afficher pour l'instant)\n";
+   }
    return(s);
 }
 
@@ -1665,8 +1706,9 @@ void Render()
 {
    SortOrder();
 
-   int nHot = 0, nReady = 0;
-   string tbl = BuildTable(false, nHot, nReady);
+   int nFired = 0, nArmed = 0, nReady = 0;
+   CountStates(nFired, nArmed, nReady);
+   string tbl = BuildTable(false);
    int scanned = 0;
    for(int i = 0; i < ArraySize(g_rows); i++) if(g_rows[i].everScanned) scanned++;
 
@@ -1674,8 +1716,8 @@ void Render()
    s += "=============== SMC D1 - SCANNER DE POI ARMES ===============\n";
    s += StringFormat("%d symboles | %d analyses | cycle %d | curseur %d\n",
           g_nSym, scanned, g_cycles, g_cursor);
-   s += StringFormat("ARMES ou DECLENCHES : %d   |   PRETS (plan complet, prix a venir) : %d\n",
-          nHot, nReady);
+   s += StringFormat("DECLENCHE : %d   |   ARME : %d   |   PRET : %d\n",
+          nFired, nArmed, nReady);
    s += "ARME = P1-P4 ouvertes + R:R valide, prix dans le POI, manque le declencheur H4/H1.\n";
    s += "PRET = meme plan valide, mais le prix n'est pas encore dans le POI (voir dATR).\n";
    s += "DANS/NON = le prix EST dans le POI mais une porte est fermee (colonne MANQUE).\n";
@@ -1694,7 +1736,6 @@ void Render()
 
    int fh = FileOpen(InpFileName, FILE_WRITE|FILE_TXT|FILE_ANSI);
    if(fh == INVALID_HANDLE) return;
-   int fHot = 0, fReady = 0;
    string body = "";
    body += "=============== SMC D1 - SCANNER DE POI ARMES ===============\n";
    body += StringFormat("Compte %.2f %s | risque %.2f%% | plancher R:R %.2f\n",
@@ -1707,7 +1748,7 @@ void Render()
    body += "PORTES = nombre de portes ouvertes sur 5 (P1 W1, P2 IDM, P3 POI, P4 zone, P5 declencheur).\n";
    body += "Les colonnes ENTREE / SL / TP1 / LOTS sont des niveaux calcules, PAS des ordres.\n";
    body += "SL pose au-dela de la liquidite intacte ; premium/discount mesure AU POI.\n\n";
-   body += BuildTable(true, fHot, fReady);
+   body += BuildTable(true);
    body += "\nLecture seule - aucun ordre n'est envoye par cet outil.\n";
    FileWriteString(fh, body);
    FileClose(fh);
@@ -1734,7 +1775,7 @@ void OnTimerWork()
 //+------------------------------------------------------------------+
 int OnInit()
 {
-   g_rule = Rule(140);
+   g_rule = Rule(148);
    ArrayResize(g_alertMsg, 0);
    g_lastWrite = 0;
    BuildSymbolList();
