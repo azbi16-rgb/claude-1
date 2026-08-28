@@ -1,0 +1,7 @@
+# Dependances du backtest SMC.
+# Volontairement minimales : pandas pour l'entree/sortie, numpy pour le calcul.
+pandas>=2.0
+numpy>=1.24
+
+# Tests
+pytest>=7.4

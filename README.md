@@ -1,7 +1,11 @@
 # claude-1
 
-Notes et outils d'installation d'une **IA locale** sur PC Windows
-(Dell G5 5590 — i7-9750H, 16 Go de RAM, GPU NVIDIA).
+Deux outils personnels indépendants :
+
+- **IA locale** — installer Ollama + Qwen3 sur un PC Windows
+  (Dell G5 5590 — i7-9750H, 16 Go de RAM, GPU NVIDIA).
+- **[Backtest SMC](backtest-smc/README.md)** — tester une stratégie Smart Money
+  Concepts sur XAUUSD en M5, avec un objectif à 1:1.
 
 ## Contenu
 
@@ -9,8 +13,9 @@ Notes et outils d'installation d'une **IA locale** sur PC Windows
 | --- | --- |
 | [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md) | Guide complet : choix du modèle selon la VRAM, installation d'Ollama, interfaces graphiques, Git/GitHub, dépannage |
 | [`scripts/install-ia-locale.ps1`](scripts/install-ia-locale.ps1) | Script PowerShell qui fait tout automatiquement |
+| [`backtest-smc/`](backtest-smc/README.md) | Backtest SMC en Python : moteur, statistiques, contrôles de robustesse |
 
-## Démarrage rapide
+## IA locale — démarrage rapide
 
 Sur le PC Windows, dans PowerShell 64 bits :
 
@@ -60,3 +65,33 @@ graphique ou sur le processeur.
 | Pas de GPU | `qwen3:4b` | 4096 |
 
 Détails et justification des seuils dans [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md).
+
+## Backtest SMC
+
+Système Python pour tester un modèle **Smart Money Concepts** sur XAUUSD en M5,
+avec un objectif placé à exactement un pour un.
+
+```bash
+pip install -r backtest-smc/requirements.txt
+cd backtest-smc
+python -m smc.cli backtest --donnees XAUUSD_M5.csv --sortie resultats/
+```
+
+Séquence testée, sans aucun indicateur : **balayage de liquidité → changement
+de caractère → order block ou fair value gap → ordre limite**, stop derrière
+l'extremum balayé, objectif à 1 R.
+
+Ce qui distingue cet outil d'un backtest ordinaire :
+
+- **Aucune information future.** Chaque décision est rejouée sur une série
+  tronquée juste après la barre qui l'a produite, et doit ressortir identique.
+- **La mécanique réelle du courtier.** Prix bid, `ask = bid + spread`, ordres
+  limites déclenchés du bon côté, commissions, slippage, portage, gaps.
+- **Le chiffre que personne n'affiche.** Avec un stop de 2 $ et un spread de
+  0,40 $, une entrée sans information ne gagne que 40 % du temps, pas 50 %. Un
+  ratio 1:1 n'est pas un pari à pile ou face.
+- **Un verdict qui refuse de conclure** quand l'effectif est trop faible, que
+  la p-value dépasse 5 %, ou que le modèle ne se distingue pas d'entrées tirées
+  au sort.
+
+Documentation complète : [`backtest-smc/README.md`](backtest-smc/README.md).

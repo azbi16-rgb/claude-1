@@ -1,2 +1,11 @@
 node_modules/
 *.log
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Backtest : données de marché et sorties, toutes régénérables
+backtest-smc/donnees/
+backtest-smc/resultats/

@@ -54,6 +54,20 @@ else
   fi
 fi
 
+# --- Dépendances Python du backtest -----------------------------------------
+
+# PyPI passe la politique réseau du conteneur, contrairement à PSGallery.
+if [ -f backtest-smc/requirements.txt ]; then
+  echo "Installation des dépendances Python..."
+  if python3 -m pip install --quiet --disable-pip-version-check \
+      -r backtest-smc/requirements.txt 2>/dev/null; then
+    echo "Python prêt : $(python3 -c 'import pandas, numpy; print("pandas", pandas.__version__, "/ numpy", numpy.__version__)')"
+  else
+    echo "AVERTISSEMENT : installation des paquets Python impossible." >&2
+    echo "Les tests du backtest ne pourront pas s'exécuter dans cette session." >&2
+  fi
+fi
+
 # --- Linter Markdown --------------------------------------------------------
 
 if [ -f package.json ]; then
@@ -62,5 +76,6 @@ if [ -f package.json ]; then
 fi
 
 echo "Environnement prêt."
-echo "  npm run lint  -> vérifie les fichiers Markdown"
-echo "  npm test      -> syntaxe des scripts + logique de choix du modèle"
+echo "  npm run lint         -> vérifie les fichiers Markdown"
+echo "  npm test             -> syntaxe des scripts + logique de choix du modèle"
+echo "  npm run test:python  -> tests du backtest SMC"
