@@ -63,4 +63,4 @@ fi
 
 echo "Environnement prêt."
 echo "  npm run lint  -> vérifie les fichiers Markdown"
-echo "  npm test      -> syntaxe des scripts + logique de choix du modèle"
+echo "  npm test      -> syntaxe des scripts + règles métier + garde-fous"

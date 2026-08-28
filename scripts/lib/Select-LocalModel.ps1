@@ -18,7 +18,7 @@ function Select-LocalModel {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        # VRAM disponible en megaoctets. 0 signifie « aucun GPU detecte ».
+        # VRAM disponible en megaoctets. 0 signifie "aucun GPU detecte".
         [Parameter(Mandatory)]
         [ValidateRange(0, [int]::MaxValue)]
         [int]$VramMB
