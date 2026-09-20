@@ -9,6 +9,7 @@ Notes et outils d'installation d'une **IA locale** sur PC Windows
 | --- | --- |
 | [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md) | Guide complet : choix du modèle selon la VRAM, installation d'Ollama, interfaces graphiques, Git/GitHub, dépannage |
 | [`scripts/install-ia-locale.ps1`](scripts/install-ia-locale.ps1) | Script PowerShell qui fait tout automatiquement |
+| [`mt5/PROTO_contrariant.mq5`](mt5/PROTO_contrariant.mq5) | Indicateur MetaTrader 5 : plan daytrading price action en 5 étapes, modes TENDANCE / CONTRARIAN / AUTO (lecture seule) |
 
 ## Démarrage rapide
 

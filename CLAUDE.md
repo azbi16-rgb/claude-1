@@ -15,6 +15,7 @@ La langue du dépôt est le **français**, y compris les messages de commit.
 | `scripts/install-ia-locale.ps1` | Installation automatisée sous Windows |
 | `scripts/lib/Select-LocalModel.ps1` | Règle VRAM → modèle, isolée pour être testable |
 | `scripts/tests/run-tests.ps1` | Tests : syntaxe des scripts + logique de choix |
+| `mt5/PROTO_contrariant.mq5` | Indicateur MetaTrader 5 (MQL5) : plan price action 5 étapes, modes TENDANCE / CONTRARIAN / AUTO. Fichier ASCII, fins de ligne CRLF, non compilable ici (pas de MetaEditor) |
 
 ## Commandes
 
