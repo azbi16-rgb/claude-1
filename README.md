@@ -1,7 +1,8 @@
 # claude-1
 
 Notes et outils d'installation d'une **IA locale** sur PC Windows
-(Dell G5 5590 — i7-9750H, 16 Go de RAM, GPU NVIDIA).
+(Dell G5 5590 — i7-9750H, 16 Go de RAM, GPU NVIDIA), et une **station de
+trading manuelle** qui s'appuie sur elle.
 
 ## Contenu
 
@@ -9,6 +10,7 @@ Notes et outils d'installation d'une **IA locale** sur PC Windows
 | --- | --- |
 | [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md) | Guide complet : choix du modèle selon la VRAM, installation d'Ollama, interfaces graphiques, Git/GitHub, dépannage |
 | [`scripts/install-ia-locale.ps1`](scripts/install-ia-locale.ps1) | Script PowerShell qui fait tout automatiquement |
+| [`trading/`](trading/README.md) | Station de trading manuelle : graphiques, risque, paper trading, IA locale |
 
 ## Démarrage rapide
 
@@ -60,3 +62,17 @@ graphique ou sur le processeur.
 | Pas de GPU | `qwen3:4b` | 4096 |
 
 Détails et justification des seuils dans [`INSTALL-IA-LOCALE.md`](INSTALL-IA-LOCALE.md).
+
+## Station de trading
+
+Logiciel de trading **manuel**, pas un robot : il analyse, calcule et
+journalise, mais chaque ordre est décidé et confirmé par vous.
+
+```powershell
+.\trading\lancer.ps1
+```
+
+Actions, ETF, forex, matières premières et crypto ; indicateurs techniques,
+calculateur de taille de position, paper trading, alertes, journal exportable
+et analyse par Qwen3 en local. Documentation complète :
+[`trading/README.md`](trading/README.md).

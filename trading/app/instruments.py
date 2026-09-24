@@ -1,0 +1,28 @@
+"""Liste de surveillance proposée au premier lancement, modifiable ensuite."""
+
+PAR_DEFAUT = [
+    ("actions", "AAPL", "Apple"),
+    ("actions", "MSFT", "Microsoft"),
+    ("actions", "NVDA", "Nvidia"),
+    ("actions", "MC.PA", "LVMH"),
+    ("actions", "TTE.PA", "TotalEnergies"),
+    ("actions", "AIR.PA", "Airbus"),
+    ("etf", "SPY", "S&P 500"),
+    ("etf", "QQQ", "Nasdaq 100"),
+    ("etf", "CW8.PA", "MSCI World"),
+    ("forex", "EUR/USD", "Euro / Dollar"),
+    ("forex", "GBP/USD", "Livre / Dollar"),
+    ("forex", "USD/JPY", "Dollar / Yen"),
+    ("forex", "EUR/CHF", "Euro / Franc suisse"),
+    ("matieres", "GC=F", "Or"),
+    ("matieres", "SI=F", "Argent"),
+    ("matieres", "CL=F", "Pétrole WTI"),
+    ("matieres", "BZ=F", "Pétrole Brent"),
+    ("matieres", "NG=F", "Gaz naturel"),
+    ("matieres", "HG=F", "Cuivre"),
+    ("crypto", "BTC/USDT", "Bitcoin"),
+    ("crypto", "ETH/USDT", "Ethereum"),
+    ("crypto", "SOL/USDT", "Solana"),
+    ("demo", "DEMO-A", "Démo hors ligne A"),
+    ("demo", "DEMO-B", "Démo hors ligne B"),
+]

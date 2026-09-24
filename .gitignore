@@ -1,2 +1,8 @@
 node_modules/
 *.log
+
+# Station de trading : environnement Python et base locale (ordres, positions)
+.venv/
+__pycache__/
+.pytest_cache/
+trading/donnees/

@@ -61,6 +61,17 @@ if [ -f package.json ]; then
   npm install --no-audit --no-fund
 fi
 
+# --- Station de trading (Python) ---------------------------------------------
+
+if [ -f trading/requirements-dev.txt ]; then
+  echo "Installation des dépendances Python de la station de trading..."
+  # Environnement virtuel dédié : le Python système du conteneur contient des
+  # paquets Debian que pip refuse de mettre à jour (cryptography, notamment).
+  [ -x trading/.venv/bin/python ] || python3 -m venv trading/.venv
+  trading/.venv/bin/python -m pip install -q -r trading/requirements-dev.txt
+fi
+
 echo "Environnement prêt."
 echo "  npm run lint  -> vérifie les fichiers Markdown"
 echo "  npm test      -> syntaxe des scripts + logique de choix du modèle"
+echo "  npm run test:trading -> tests de la station de trading (pytest)"

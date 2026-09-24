@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Station de trading</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M1 12l4-5 3 3 6-8%22 stroke=%22%234c8dff%22 stroke-width=%222%22 fill=%22none%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header class="entete">
+    <div class="marque">Station de trading <span class="sous">manuelle</span></div>
+    <div class="synthese" id="synthese">
+      <div><span>Valeur du compte</span><strong id="s-valeur">—</strong></div>
+      <div><span>Espèces</span><strong id="s-especes">—</strong></div>
+      <div><span>P&amp;L latent</span><strong id="s-latent">—</strong></div>
+      <div><span>P&amp;L réalisé net</span><strong id="s-realise">—</strong></div>
+      <div><span>Performance</span><strong id="s-perf">—</strong></div>
+    </div>
+    <div class="badges">
+      <span class="badge" id="badge-papier">PAPIER</span>
+      <span class="badge" id="badge-reel" title="">RÉEL : désactivé</span>
+    </div>
+  </header>
+
+  <div class="disposition">
+    <!-- Liste de surveillance -->
+    <aside class="panneau gauche">
+      <h2>Liste de surveillance</h2>
+      <input id="filtre" type="search" placeholder="Filtrer…" autocomplete="off">
+      <div id="favoris" class="favoris"></div>
+      <form id="form-favori" class="empile">
+        <h3>Ajouter un instrument</h3>
+        <select id="fav-marche" required>
+          <option value="actions">Actions</option>
+          <option value="etf">ETF</option>
+          <option value="forex">Forex</option>
+          <option value="matieres">Matières premières</option>
+          <option value="crypto">Crypto</option>
+          <option value="demo">Démo hors ligne</option>
+        </select>
+        <input id="fav-symbole" placeholder="Symbole : AAPL, MC.PA, EUR/USD, GC=F, BTC/USDT" required>
+        <input id="fav-libelle" placeholder="Libellé (facultatif)">
+        <button type="submit">Ajouter</button>
+      </form>
+    </aside>
+
+    <!-- Graphiques -->
+    <main class="centre">
+      <div class="barre">
+        <div class="titre-instrument">
+          <strong id="t-symbole">—</strong>
+          <span id="t-libelle" class="discret"></span>
+          <span id="t-prix" class="prix">—</span>
+          <span id="t-variation" class="variation"></span>
+        </div>
+        <div class="unites" id="unites"></div>
+      </div>
+      <div class="barre options" id="options-indicateurs">
+        <label><input type="checkbox" data-ind="sma20" checked> SMA 20</label>
+        <label><input type="checkbox" data-ind="sma50" checked> SMA 50</label>
+        <label><input type="checkbox" data-ind="sma200"> SMA 200</label>
+        <label><input type="checkbox" data-ind="ema21"> EMA 21</label>
+        <label><input type="checkbox" data-ind="bollinger"> Bollinger</label>
+        <label><input type="checkbox" data-ind="volume" checked> Volume</label>
+        <label><input type="checkbox" data-ind="rsi" checked> RSI 14</label>
+        <label><input type="checkbox" data-ind="macd" checked> MACD</label>
+        <span class="discret" id="t-atr"></span>
+      </div>
+      <div class="graphiques">
+        <div id="g-principal" class="graphique principal"></div>
+        <div id="g-rsi" class="graphique secondaire"><span class="legende">RSI 14</span></div>
+        <div id="g-macd" class="graphique secondaire"><span class="legende">MACD 12/26/9</span></div>
+      </div>
+
+      <div class="onglets">
+        <nav>
+          <button class="onglet actif" data-onglet="positions">Positions</button>
+          <button class="onglet" data-onglet="journal">Journal</button>
+          <button class="onglet" data-onglet="alertes">Alertes</button>
+          <button class="onglet" data-onglet="reel" id="onglet-reel" hidden>Soldes réels</button>
+        </nav>
+        <section id="p-positions" class="page-onglet actif"></section>
+        <section id="p-journal" class="page-onglet">
+          <div class="actions-ligne"><button id="export-csv" class="secondaire-btn">Exporter en CSV</button></div>
+          <div id="journal"></div>
+        </section>
+        <section id="p-alertes" class="page-onglet">
+          <form id="form-alerte" class="en-ligne">
+            <span>Alerte sur <strong id="alerte-symbole">—</strong> quand le cours est</span>
+            <select id="alerte-condition"><option value=">=">≥</option><option value="<=">≤</option></select>
+            <input id="alerte-prix" type="number" step="any" min="0" placeholder="Prix" required>
+            <input id="alerte-note" placeholder="Note (facultatif)">
+            <button type="submit">Créer</button>
+          </form>
+          <div id="alertes"></div>
+        </section>
+        <section id="p-reel" class="page-onglet"><div id="soldes-reels"></div></section>
+      </div>
+    </main>
+
+    <!-- Ticket d'ordre, risque, IA -->
+    <aside class="panneau droite">
+      <h2>Ticket d'ordre</h2>
+      <form id="ticket" class="empile">
+        <div class="bascule" role="radiogroup" aria-label="Mode">
+          <label><input type="radio" name="mode" value="papier" checked> Papier</label>
+          <label><input type="radio" name="mode" value="reel" id="mode-reel" disabled> Réel</label>
+        </div>
+        <div class="sens">
+          <button type="button" class="achat actif" data-sens="achat">Achat</button>
+          <button type="button" class="vente" data-sens="vente">Vente</button>
+        </div>
+        <label>Quantité <input id="o-quantite" type="number" step="any" min="0" required></label>
+        <div class="deux">
+          <label>Stop <input id="o-stop" type="number" step="any" min="0"></label>
+          <label>Objectif <input id="o-objectif" type="number" step="any" min="0"></label>
+        </div>
+        <label>Justification du trade <textarea id="o-note" rows="2" placeholder="Pourquoi ce trade ? Qu'est-ce qui l'invalide ?"></textarea></label>
+        <div class="estimation" id="o-estimation"></div>
+        <button type="submit" id="o-envoyer" class="envoyer achat">Acheter au marché</button>
+      </form>
+
+      <h2>Calculateur de risque</h2>
+      <form id="calc" class="empile">
+        <div class="deux">
+          <label>Capital <input id="r-capital" type="number" step="any" min="0" required></label>
+          <label>Risque % <input id="r-pct" type="number" step="any" min="0" max="100" value="1" required></label>
+        </div>
+        <div class="deux">
+          <label>Entrée <input id="r-entree" type="number" step="any" min="0" required></label>
+          <label>Pas de quantité <input id="r-pas" type="number" step="any" min="0" value="0" title="1 pour des actions entières, 0,0001 pour du Bitcoin, 0 pour ne pas arrondir"></label>
+        </div>
+        <p class="discret">Le stop et l'objectif sont ceux du ticket. Sens : celui du ticket.</p>
+        <button type="submit">Calculer la taille</button>
+        <div id="r-resultat" class="resultat"></div>
+      </form>
+
+      <h2>Analyse par l'IA locale</h2>
+      <div class="empile">
+        <button id="ia-lancer">Analyser l'instrument affiché</button>
+        <p class="discret">Qwen3 via Ollama, sur votre PC. Avis consultatif : il ne passe aucun ordre.</p>
+        <div id="ia-resultat" class="ia"></div>
+      </div>
+    </aside>
+  </div>
+
+  <dialog id="confirmation">
+    <form method="dialog" class="empile">
+      <h2 id="c-titre">Confirmer l'ordre</h2>
+      <div id="c-resume"></div>
+      <label id="c-mot-label" hidden>Ordre RÉEL : tapez <strong id="c-mot"></strong> pour confirmer
+        <input id="c-mot-saisie" autocomplete="off">
+      </label>
+      <div class="deux">
+        <button value="annuler" class="secondaire-btn">Annuler</button>
+        <button value="valider" id="c-valider">Envoyer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="notifications" class="notifications" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

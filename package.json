@@ -2,10 +2,11 @@
   "name": "claude-1",
   "version": "1.0.0",
   "private": true,
-  "description": "Guide et script d'installation d'une IA locale sur PC Windows",
+  "description": "IA locale sous Windows et station de trading manuelle",
   "scripts": {
     "lint": "markdownlint-cli2",
-    "test": "pwsh -NoProfile -File scripts/tests/run-tests.ps1"
+    "test": "pwsh -NoProfile -File scripts/tests/run-tests.ps1",
+    "test:trading": "cd trading && .venv/bin/python -m pytest tests -q"
   },
   "license": "MIT",
   "devDependencies": {
